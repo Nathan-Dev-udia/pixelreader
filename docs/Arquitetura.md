@@ -15,6 +15,7 @@ lib/
 │   ├── database/
 │   │   └── app_database.dart          # SQLite local (tabela books, índices e sync em batch)
 │   ├── services/
+│   │   ├── book_metadata_service.dart # Busca metadados e capas alternativas (Google Books + Open Library)
 │   │   ├── cover_service.dart         # Geração lazy de capas (PDF pág. 1 / capa EPUB) com fila e cache JPEG
 │   │   ├── epub_parser.dart           # Parser leve de EPUB em Isolate (capítulos, sumário e capa)
 │   │   ├── folder_picker_service.dart # Seleção de diretórios e conversão de URI SAF para caminho local
@@ -30,7 +31,8 @@ lib/
     ├── home/
     │   └── home_shell.dart            # Navegação principal em 3 abas (Biblioteca, Pastas, Ajustes)
     ├── library/
-    │   ├── library_screen.dart        # Estante de livros, busca, "Continuar lendo" e 3 layouts
+    │   ├── book_details_screen.dart   # Detalhes do livro, sinopse, busca de metadados e capas alternativas
+    │   ├── library_screen.dart        # Estante de livros, busca, "Continuar lendo", menu rápido e 3 layouts
     │   └── widgets/
     │       └── book_cover.dart        # Widget de capa com carregamento sob demanda e fallback estilizado
     ├── folders/

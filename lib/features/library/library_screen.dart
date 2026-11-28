@@ -7,6 +7,7 @@ import '../../core/theme/app_theme.dart';
 import '../../models/book.dart';
 import '../reader/epub_reader_screen.dart';
 import '../reader/reader_screen.dart';
+import 'book_details_screen.dart';
 import 'widgets/book_cover.dart';
 
 /// Tela principal da biblioteca estilo Kindle com modos de visualização e busca.
@@ -51,6 +52,91 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
       ),
     );
+  }
+
+  Future<void> _openBookDetails(Book book) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (context) => BookDetailsScreen(
+          bookPath: book.path,
+          initialBook: book,
+          settingsController: widget.settingsController,
+          libraryController: widget.libraryController,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showBookActionsSheet(Book book) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      builder: (context) {
+        final theme = Theme.of(context);
+        return SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              ListTile(
+                title: Text(
+                  book.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontFamily: 'serif',
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  book.author != null && book.author!.isNotEmpty
+                      ? '${book.author!} • ${book.formatLabel}'
+                      : '${book.folderName} • ${book.formatLabel}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.menu_book_rounded),
+                title: Text(book.hasStarted ? 'Continuar lendo' : 'Abrir livro'),
+                onTap: () => Navigator.of(context).pop('open'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.info_outline_rounded),
+                title: const Text('Ver detalhes'),
+                subtitle: const Text(
+                  'Sinopse, autor, avaliações e capas alternativas',
+                ),
+                onTap: () => Navigator.of(context).pop('details'),
+              ),
+              ListTile(
+                leading: Icon(
+                  book.isFavorite
+                      ? Icons.bookmark_remove_outlined
+                      : Icons.bookmark_add_outlined,
+                ),
+                title: Text(
+                  book.isFavorite ? 'Remover dos favoritos' : 'Favoritar',
+                ),
+                onTap: () => Navigator.of(context).pop('favorite'),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'open':
+        await _openBook(book);
+      case 'details':
+        await _openBookDetails(book);
+      case 'favorite':
+        await widget.libraryController.toggleFavorite(book);
+    }
   }
 
   Future<void> _pickFolderDirectly() async {
@@ -225,6 +311,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 child: _ContinueReadingCard(
                                   book: continueBook,
                                   onTap: () => _openBook(continueBook),
+                                  onLongPress: () =>
+                                      _showBookActionsSheet(continueBook),
                                   onCoverResolved: (coverPath) {
                                     library.updateCoverPath(
                                       path: continueBook.path,
@@ -308,7 +396,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               maxCrossAxisExtent: 155,
               mainAxisSpacing: 16,
               crossAxisSpacing: 14,
-              childAspectRatio: 0.57,
+              childAspectRatio: 0.48,
             ),
             delegate: SliverChildBuilderDelegate(
               (context, index) {
@@ -316,7 +404,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 return _BookGridTile(
                   book: book,
                   onTap: () => _openBook(book),
-                  onToggleFavorite: () => library.toggleFavorite(book),
+                  onLongPress: () => _showBookActionsSheet(book),
                   onCoverResolved: (coverPath) {
                     library.updateCoverPath(
                       path: book.path,
@@ -341,6 +429,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   child: _BookCompactTile(
                     book: book,
                     onTap: () => _openBook(book),
+                    onLongPress: () => _showBookActionsSheet(book),
                     onToggleFavorite: () => library.toggleFavorite(book),
                   ),
                 );
@@ -361,6 +450,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   child: _BookDetailedTile(
                     book: book,
                     onTap: () => _openBook(book),
+                    onLongPress: () => _showBookActionsSheet(book),
                     onToggleFavorite: () => library.toggleFavorite(book),
                     onCoverResolved: (coverPath) {
                       library.updateCoverPath(
@@ -508,11 +598,13 @@ class _ContinueReadingCard extends StatelessWidget {
   const _ContinueReadingCard({
     required this.book,
     required this.onTap,
+    required this.onLongPress,
     required this.onCoverResolved,
   });
 
   final Book book;
   final VoidCallback onTap;
+  final VoidCallback onLongPress;
   final ValueChanged<String> onCoverResolved;
 
   @override
@@ -528,6 +620,7 @@ class _ContinueReadingCard extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.all(14),
           child: Row(
@@ -563,6 +656,16 @@ class _ContinueReadingCard extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
+                    if (book.author != null &&
+                        book.author!.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        book.author!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
                     const SizedBox(height: 6),
                     Text(pageText, style: theme.textTheme.bodySmall),
                     const SizedBox(height: 8),
@@ -594,13 +697,13 @@ class _BookGridTile extends StatelessWidget {
   const _BookGridTile({
     required this.book,
     required this.onTap,
-    required this.onToggleFavorite,
+    required this.onLongPress,
     required this.onCoverResolved,
   });
 
   final Book book;
   final VoidCallback onTap;
-  final VoidCallback onToggleFavorite;
+  final VoidCallback onLongPress;
   final ValueChanged<String> onCoverResolved;
 
   @override
@@ -611,7 +714,7 @@ class _BookGridTile extends StatelessWidget {
     return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: onTap,
-      onLongPress: onToggleFavorite,
+      onLongPress: onLongPress,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
@@ -686,11 +789,13 @@ class _BookCompactTile extends StatelessWidget {
   const _BookCompactTile({
     required this.book,
     required this.onTap,
+    required this.onLongPress,
     required this.onToggleFavorite,
   });
 
   final Book book;
   final VoidCallback onTap;
+  final VoidCallback onLongPress;
   final VoidCallback onToggleFavorite;
 
   @override
@@ -704,6 +809,7 @@ class _BookCompactTile extends StatelessWidget {
     return Card(
       child: ListTile(
         onTap: onTap,
+        onLongPress: onLongPress,
         leading: Icon(
           book.format == BookFormat.epub
               ? Icons.auto_stories_outlined
@@ -739,12 +845,14 @@ class _BookDetailedTile extends StatelessWidget {
   const _BookDetailedTile({
     required this.book,
     required this.onTap,
+    required this.onLongPress,
     required this.onToggleFavorite,
     required this.onCoverResolved,
   });
 
   final Book book;
   final VoidCallback onTap;
+  final VoidCallback onLongPress;
   final VoidCallback onToggleFavorite;
   final ValueChanged<String> onCoverResolved;
 
@@ -756,6 +864,7 @@ class _BookDetailedTile extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Row(
@@ -784,7 +893,9 @@ class _BookDetailedTile extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${book.folderName} • ${book.formattedSize}',
+                      book.author != null && book.author!.isNotEmpty
+                          ? '${book.author!} • ${book.formattedSize}'
+                          : '${book.folderName} • ${book.formattedSize}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall,

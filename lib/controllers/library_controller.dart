@@ -42,6 +42,13 @@ class LibraryController extends ChangeNotifier {
   String? _lastError;
 
   List<Book> get allBooks => _allBooks;
+
+  Book? findBookByPath(String path) {
+    for (final book in _allBooks) {
+      if (book.path == path) return book;
+    }
+    return null;
+  }
   String get searchQuery => _searchQuery;
   bool get favoritesOnly => _favoritesOnly;
   LibrarySortOrder get sortOrder => _sortOrder;
@@ -226,6 +233,58 @@ class LibraryController extends ChangeNotifier {
       notifyListeners();
       await _database.updateCoverPath(path: path, coverPath: coverPath);
     }
+  }
+
+  Future<void> updateCustomCoverPath({
+    required String path,
+    required String? customCoverPath,
+  }) async {
+    _allBooks = _allBooks.map((book) {
+      if (book.path != path) return book;
+      return book.copyWith(
+        customCoverPath: customCoverPath,
+        clearCustomCoverPath: customCoverPath == null,
+      );
+    }).toList(growable: false);
+    notifyListeners();
+
+    await _database.updateCustomCoverPath(
+      path: path,
+      customCoverPath: customCoverPath,
+    );
+  }
+
+  Future<void> updateBookMetadata({
+    required String path,
+    required String title,
+    String? author,
+    String? synopsis,
+    int? publishedYear,
+    double? rating,
+    int? ratingsCount,
+  }) async {
+    _allBooks = _allBooks.map((book) {
+      if (book.path != path) return book;
+      return book.copyWith(
+        title: title,
+        author: author,
+        synopsis: synopsis,
+        publishedYear: publishedYear,
+        rating: rating,
+        ratingsCount: ratingsCount,
+      );
+    }).toList(growable: false);
+    notifyListeners();
+
+    await _database.updateBookMetadata(
+      path: path,
+      title: title,
+      author: author,
+      synopsis: synopsis,
+      publishedYear: publishedYear,
+      rating: rating,
+      ratingsCount: ratingsCount,
+    );
   }
 
   Future<void> toggleFavorite(Book book) async {

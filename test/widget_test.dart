@@ -4,14 +4,18 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:pixelreader/app.dart';
 import 'package:pixelreader/controllers/library_controller.dart';
 import 'package:pixelreader/controllers/settings_controller.dart';
+import 'package:pixelreader/core/services/book_metadata_service.dart';
 import 'package:pixelreader/core/services/epub_parser.dart';
 import 'package:pixelreader/core/services/settings_service.dart';
 import 'package:pixelreader/core/theme/app_theme.dart';
+import 'package:pixelreader/features/library/book_details_screen.dart';
 import 'package:pixelreader/features/reader/epub_paginator.dart';
 import 'package:pixelreader/features/reader/epub_reader_screen.dart';
 import 'package:pixelreader/features/reader/jump_history.dart';
@@ -75,6 +79,12 @@ void main() {
         chapterProgress: 0.45,
         lastReadAt: 1700000050000,
         coverPath: '/tmp/cover.png',
+        customCoverPath: '/tmp/custom_cover.jpg',
+        author: 'Rick Riordan',
+        synopsis: 'Uma aventura mitológica.',
+        publishedYear: 2005,
+        rating: 4.8,
+        ratingsCount: 320,
         isFavorite: true,
       );
 
@@ -86,6 +96,13 @@ void main() {
       expect(restored.currentPage, original.currentPage);
       expect(restored.chapterProgress, closeTo(0.45, 0.001));
       expect(restored.coverPath, original.coverPath);
+      expect(restored.customCoverPath, original.customCoverPath);
+      expect(restored.effectiveCoverPath, '/tmp/custom_cover.jpg');
+      expect(restored.author, 'Rick Riordan');
+      expect(restored.synopsis, 'Uma aventura mitológica.');
+      expect(restored.publishedYear, 2005);
+      expect(restored.rating, closeTo(4.8, 0.001));
+      expect(restored.ratingsCount, 320);
       expect(restored.isFavorite, isTrue);
     });
   });
@@ -610,6 +627,369 @@ void main() {
       expect(find.text('Paisagem (Esquerda)'), findsOneWidget);
       expect(find.text('Paisagem (Direita)'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Book Metadata and Details', () {
+    test('cleanSearchQueryFromFilename strips suffixes and noise', () {
+      expect(
+        cleanSearchQueryFromFilename('O_Ladrao_de_Raios - Rick Riordan (2).pdf'),
+        'O Ladrao de Raios Rick Riordan',
+      );
+      expect(
+        cleanSearchQueryFromFilename('AGuerraDosFuracoes.pdf'),
+        'A Guerra Dos Furacoes',
+      );
+    });
+
+    test('appleBooksCountryCode maps locales to Apple Books store countries', () {
+      expect(appleBooksCountryCode('pt-BR'), 'br');
+      expect(appleBooksCountryCode('pt'), 'br');
+      expect(appleBooksCountryCode('pt-PT'), 'pt');
+      expect(appleBooksCountryCode('en-US'), 'us');
+      expect(appleBooksCountryCode('es'), 'es');
+    });
+
+    test('parseAppleBooksResponse cleans synopsis and upgrades cover resolution', () {
+      const jsonStr = '''{
+        "results": [
+          {
+            "trackName": "A guerra dos furacões",
+            "artistName": "Thea Guanzon",
+            "releaseDate": "2024-07-03T07:00:00Z",
+            "description": "<b>Fantasia</b> best-se\u00ADller<br /><br />Um romance arrebatador &amp; intenso.",
+            "averageUserRating": 4.8,
+            "userRatingCount": 320,
+            "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/book/100x100bb.jpg"
+          }
+        ]
+      }''';
+
+      final results = parseAppleBooksResponse(jsonStr, language: 'pt');
+      expect(results.length, 1);
+      expect(results.first.title, 'A guerra dos furacões');
+      expect(results.first.source, 'Apple Books');
+      expect(results.first.author, 'Thea Guanzon');
+      expect(results.first.publishedYear, 2024);
+      expect(results.first.rating, closeTo(4.8, 0.001));
+      expect(results.first.ratingsCount, 320);
+      expect(results.first.language, 'pt');
+      expect(
+        results.first.synopsis,
+        'Fantasia best-seller\n\nUm romance arrebatador & intenso.',
+      );
+      expect(
+        results.first.coverUrl,
+        'https://is1-ssl.mzstatic.com/image/thumb/book/600x600bb.jpg',
+      );
+    });
+
+    test('parseGoogleBooksResponse extracts title, author, year, rating and https cover', () {
+      const jsonStr = '''{
+        "items": [
+          {
+            "volumeInfo": {
+              "title": "O Ladrão de Raios",
+              "authors": ["Rick Riordan"],
+              "publishedDate": "2010-08-12",
+              "description": "Percy Jackson descobre que é um semideus.",
+              "averageRating": 4.7,
+              "ratingsCount": 1450,
+              "imageLinks": {
+                "thumbnail": "http://books.google.com/books/content?id=123&zoom=1&edge=curl"
+              }
+            }
+          }
+        ]
+      }''';
+
+      final results = parseGoogleBooksResponse(jsonStr);
+      expect(results.length, 1);
+      expect(results.first.title, 'O Ladrão de Raios');
+      expect(results.first.author, 'Rick Riordan');
+      expect(results.first.publishedYear, 2010);
+      expect(results.first.rating, closeTo(4.7, 0.001));
+      expect(results.first.ratingsCount, 1450);
+      expect(
+        results.first.coverUrl,
+        'https://books.google.com/books/content?id=123&zoom=2',
+      );
+    });
+
+    test('parseOpenLibraryResponse extracts cover_i URL and metadata', () {
+      const jsonStr = '''{
+        "docs": [
+          {
+            "key": "/works/OL82560W",
+            "title": "The Lightning Thief",
+            "author_name": ["Rick Riordan"],
+            "first_publish_year": 2005,
+            "cover_i": 8231991,
+            "ratings_average": 4.3,
+            "ratings_count": 900,
+            "language": ["por", "eng"]
+          }
+        ]
+      }''';
+
+      final results = parseOpenLibraryResponse(jsonStr);
+      expect(results.length, 1);
+      expect(results.first.workKey, '/works/OL82560W');
+      expect(results.first.author, 'Rick Riordan');
+      expect(results.first.publishedYear, 2005);
+      expect(results.first.language, 'por');
+      expect(
+        results.first.coverUrl,
+        'https://covers.openlibrary.org/b/id/8231991-L.jpg',
+      );
+    });
+
+    test('parseOpenLibraryEditionCoverIds extracts unique positive cover IDs', () {
+      const jsonStr = '''{
+        "entries": [
+          {"covers": [15259478, 15254532]},
+          {"covers": [-1, 15259478, 15165889]},
+          {"title": "Sem capa"}
+        ]
+      }''';
+
+      expect(
+        parseOpenLibraryEditionCoverIds(jsonStr),
+        <int>[15259478, 15254532, 15165889],
+      );
+    });
+
+    test('openLibraryLanguageCode maps ISO 639-1 to 639-2 codes', () {
+      expect(openLibraryLanguageCode('pt'), 'por');
+      expect(openLibraryLanguageCode('pt-BR'), 'por');
+      expect(openLibraryLanguageCode('en_US'), 'eng');
+      expect(openLibraryLanguageCode('es'), 'spa');
+      expect(openLibraryLanguageCode('xx'), isNull);
+    });
+
+    test(
+      'BookMetadataService prioritizes Apple Books localized store with US fallback',
+      () async {
+        final requestedUris = <Uri>[];
+        final mockClient = MockClient((request) async {
+          requestedUris.add(request.url);
+          final host = request.url.host;
+          if (host == 'itunes.apple.com') {
+            final country = request.url.queryParameters['country'];
+            if (country == 'br') {
+              return http.Response(
+                jsonEncode(<String, Object?>{
+                  'results': <Map<String, Object?>>[
+                    <String, Object?>{
+                      'trackName': 'A guerra dos furacões',
+                      'artistName': 'Thea Guanzon',
+                      'releaseDate': '2024-07-03T07:00:00Z',
+                      'artworkUrl100':
+                          'https://is1-ssl.mzstatic.com/image/100x100bb.jpg',
+                    },
+                  ],
+                }),
+                200,
+                headers: <String, String>{
+                  'content-type': 'application/json; charset=utf-8',
+                },
+              );
+            }
+            return http.Response(
+              jsonEncode(<String, Object?>{
+                'results': <Map<String, Object?>>[
+                  <String, Object?>{
+                    'trackName': 'The Hurricane Wars',
+                    'artistName': 'Thea Guanzon',
+                    'releaseDate': '2023-10-03T07:00:00Z',
+                  },
+                ],
+              }),
+              200,
+              headers: <String, String>{
+                'content-type': 'application/json; charset=utf-8',
+              },
+            );
+          }
+
+          return http.Response(
+            jsonEncode(<String, Object?>{
+              'docs': <Map<String, Object?>>[
+                <String, Object?>{
+                  'title': 'The Hurricane Wars (OL)',
+                  'author_name': <String>['Thea Guanzon'],
+                  'language': <String>['eng'],
+                },
+              ],
+            }),
+            200,
+            headers: <String, String>{
+              'content-type': 'application/json; charset=utf-8',
+            },
+          );
+        });
+
+        final service = BookMetadataService(client: mockClient);
+        final results = await service.searchMetadata(
+          'A Guerra dos Furacões',
+          languageCode: 'pt-BR',
+        );
+
+        expect(
+          requestedUris.any(
+            (u) =>
+                u.host == 'itunes.apple.com' &&
+                u.queryParameters['country'] == 'br' &&
+                u.queryParameters['media'] == 'ebook',
+          ),
+          isTrue,
+        );
+        expect(
+          requestedUris.any(
+            (u) =>
+                u.host == 'itunes.apple.com' &&
+                u.queryParameters['country'] == 'us',
+          ),
+          isTrue,
+        );
+        expect(results.length, 3);
+        expect(results.first.title, 'A guerra dos furacões');
+        expect(results.first.source, 'Apple Books');
+        expect(results.first.language, 'pt');
+        expect(results[1].title, 'The Hurricane Wars (OL)');
+        expect(results[2].title, 'The Hurricane Wars');
+      },
+    );
+
+    test(
+      'BookMetadataService enriches Apple Books rating from Open Library and fetches edition covers',
+      () async {
+        final mockClient = MockClient((request) async {
+          if (request.url.host == 'itunes.apple.com') {
+            final isUs = request.url.queryParameters['country'] == 'us';
+            return http.Response(
+              jsonEncode(<String, Object?>{
+                'results': <Map<String, Object?>>[
+                  <String, Object?>{
+                    'trackName':
+                        isUs ? 'The Hurricane Wars' : 'A guerra dos furacões',
+                    'artistName': 'Thea Guanzon',
+                    'releaseDate': '2024-07-03T07:00:00Z',
+                    'artworkUrl100': isUs
+                        ? 'https://is2-ssl.mzstatic.com/image/thumb/v4/aa/same-cover.jpg/100x100bb.jpg'
+                        : 'https://is1-ssl.mzstatic.com/image/thumb/v4/bb/same-cover.jpg/100x100bb.jpg',
+                  },
+                ],
+              }),
+              200,
+              headers: <String, String>{
+                'content-type': 'application/json; charset=utf-8',
+              },
+            );
+          }
+
+          if (request.url.path == '/works/OL34023561W/editions.json') {
+            return http.Response(
+              jsonEncode(<String, Object?>{
+                'entries': <Map<String, Object?>>[
+                  <String, Object?>{
+                    'covers': <int>[14421764, 15259478],
+                  },
+                  <String, Object?>{
+                    'covers': <int>[15254532],
+                  },
+                ],
+              }),
+              200,
+              headers: <String, String>{
+                'content-type': 'application/json; charset=utf-8',
+              },
+            );
+          }
+
+          return http.Response(
+            jsonEncode(<String, Object?>{
+              'docs': <Map<String, Object?>>[
+                <String, Object?>{
+                  'key': '/works/OL34023561W',
+                  'title': 'The Hurricane Wars',
+                  'author_name': <String>['Thea Guanzon'],
+                  'cover_i': 14421764,
+                  'ratings_average': 4.65,
+                  'ratings_count': 42,
+                },
+              ],
+            }),
+            200,
+            headers: <String, String>{
+              'content-type': 'application/json; charset=utf-8',
+            },
+          );
+        });
+
+        final service = BookMetadataService(client: mockClient);
+        final metadata = await service.searchMetadata(
+          'A guerra dos furacões',
+          languageCode: 'pt-BR',
+        );
+        expect(metadata.first.title, 'A guerra dos furacões');
+        expect(metadata.first.rating, closeTo(4.65, 0.001));
+        expect(metadata.first.ratingsCount, 42);
+
+        final covers = await service.searchAlternativeCovers(
+          'A guerra dos furacões',
+          languageCode: 'pt-BR',
+        );
+        expect(
+          covers.map((c) => c.imageUrl).toList(),
+          <String>[
+            'https://is1-ssl.mzstatic.com/image/thumb/v4/bb/same-cover.jpg/600x600bb.jpg',
+            'https://covers.openlibrary.org/b/id/14421764-L.jpg',
+            'https://covers.openlibrary.org/b/id/15259478-L.jpg',
+            'https://covers.openlibrary.org/b/id/15254532-L.jpg',
+          ],
+        );
+      },
+    );
+
+    testWidgets('BookDetailsScreen renders metadata, synopsis and action buttons', (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final settingsService = await SettingsService.create();
+      final settingsController = SettingsController(settingsService);
+      final libraryController = _MemoryLibraryController(
+        settings: settingsController,
+      );
+
+      const book = Book(
+        path: '/tmp/detalhes.pdf',
+        title: 'A Pirâmide Vermelha',
+        folderPath: '/tmp/Livros',
+        fileSize: 3500000,
+        modifiedAt: 1700000000000,
+        author: 'Rick Riordan',
+        publishedYear: 2010,
+        rating: 4.6,
+        ratingsCount: 210,
+        synopsis: 'Os irmãos Carter e Sadie enfrentam deuses egípcios.',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BookDetailsScreen(
+            bookPath: book.path,
+            initialBook: book,
+            settingsController: settingsController,
+            libraryController: libraryController,
+          ),
+        ),
+      );
+
+      expect(find.text('A Pirâmide Vermelha'), findsAtLeastNWidgets(1));
+      expect(find.text('Rick Riordan'), findsOneWidget);
+      expect(find.text('2010'), findsOneWidget);
+      expect(find.text('4.6 (210)'), findsOneWidget);
+      expect(find.text('Buscar metadados'), findsOneWidget);
+      expect(find.text('Capas alternativas'), findsOneWidget);
     });
   });
 }

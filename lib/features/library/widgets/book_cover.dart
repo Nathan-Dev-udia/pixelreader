@@ -13,11 +13,15 @@ class BookCover extends StatefulWidget {
     required this.book,
     this.onCoverResolved,
     this.borderRadius = 8,
+    this.fit = BoxFit.contain,
+    this.cacheWidth = 480,
   });
 
   final Book book;
   final ValueChanged<String>? onCoverResolved;
   final double borderRadius;
+  final BoxFit fit;
+  final int cacheWidth;
 
   @override
   State<BookCover> createState() => _BookCoverState();
@@ -37,7 +41,8 @@ class _BookCoverState extends State<BookCover> {
   void didUpdateWidget(covariant BookCover oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.book.path != widget.book.path ||
-        oldWidget.book.coverPath != widget.book.coverPath) {
+        oldWidget.book.coverPath != widget.book.coverPath ||
+        oldWidget.book.customCoverPath != widget.book.customCoverPath) {
       _requested = false;
       _syncCover();
     }
@@ -45,6 +50,20 @@ class _BookCoverState extends State<BookCover> {
 
   Future<void> _syncCover() async {
     final targetBookPath = widget.book.path;
+    final customCover = widget.book.customCoverPath;
+    if (customCover != null && customCover.isNotEmpty) {
+      final customExists = await File(customCover).exists();
+      if (!mounted || widget.book.path != targetBookPath) return;
+      if (customExists) {
+        if (_resolvedPath != customCover) {
+          setState(() {
+            _resolvedPath = customCover;
+          });
+        }
+        return;
+      }
+    }
+
     final existing = widget.book.coverPath;
 
     if (existing != null && existing.isNotEmpty) {
@@ -92,6 +111,7 @@ class _BookCoverState extends State<BookCover> {
 
     return Container(
       decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(widget.borderRadius),
         border: Border.all(
           color: colorScheme.outline.withValues(alpha: 0.55),
@@ -110,8 +130,8 @@ class _BookCoverState extends State<BookCover> {
         child: coverPath != null
             ? Image.file(
                 File(coverPath),
-                fit: BoxFit.cover,
-                cacheWidth: 240,
+                fit: widget.fit,
+                cacheWidth: widget.cacheWidth,
                 errorBuilder: (context, error, stackTrace) =>
                     _PlaceholderCover(
                       title: widget.book.title,

@@ -22,7 +22,7 @@ Lista de tarefas e funcionalidades planejadas para o desenvolvimento do **PixelR
 - [x] Modos de visualização da biblioteca: completa, resumida e grade.
 - [ ] Adicionar modo de visualização em miniaturas focado em capas.
 - [x] Usar a própria capa do arquivo (PDF) como capa padrão.
-- [ ] Opção de baixar metadados ao identificar um livro (autor, ano de lançamento, avaliações e capas alternativas).
+- [x] Opção de baixar metadados ao identificar um livro (autor, ano de lançamento, avaliações e capas alternativas).
 
 ## Formatos Suportados
 

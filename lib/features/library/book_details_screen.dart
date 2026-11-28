@@ -1,0 +1,932 @@
+import 'package:flutter/material.dart';
+
+import '../../controllers/library_controller.dart';
+import '../../controllers/settings_controller.dart';
+import '../../core/services/book_metadata_service.dart';
+import '../../models/book.dart';
+import '../reader/epub_reader_screen.dart';
+import '../reader/reader_screen.dart';
+import 'widgets/book_cover.dart';
+
+/// Tela de detalhes do livro: exibe metadados, sinopse, busca online
+/// (Google Books + Open Library) e seleção de capas alternativas offline.
+class BookDetailsScreen extends StatefulWidget {
+  const BookDetailsScreen({
+    super.key,
+    required this.bookPath,
+    required this.settingsController,
+    required this.libraryController,
+    this.initialBook,
+    BookMetadataService? metadataService,
+  }) : _metadataService = metadataService;
+
+  final String bookPath;
+  final SettingsController settingsController;
+  final LibraryController libraryController;
+  final Book? initialBook;
+  final BookMetadataService? _metadataService;
+
+  @override
+  State<BookDetailsScreen> createState() => _BookDetailsScreenState();
+}
+
+class _BookDetailsScreenState extends State<BookDetailsScreen> {
+  late final BookMetadataService _metadataService;
+  bool _isBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _metadataService = widget._metadataService ?? BookMetadataService();
+  }
+
+  Book? get _currentBook =>
+      widget.libraryController.findBookByPath(widget.bookPath) ??
+      widget.initialBook;
+
+  Future<void> _openReader(Book book) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (context) => book.format == BookFormat.epub
+            ? EpubReaderScreen(
+                book: book,
+                settingsController: widget.settingsController,
+                libraryController: widget.libraryController,
+              )
+            : ReaderScreen(
+                book: book,
+                settingsController: widget.settingsController,
+                libraryController: widget.libraryController,
+              ),
+      ),
+    );
+  }
+
+  Future<void> _openMetadataSearchSheet(Book book) async {
+    final selected = await showModalBottomSheet<BookMetadataCandidate>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => _MetadataSearchSheet(
+        initialQuery: cleanSearchQueryFromFilename(book.title),
+        metadataService: _metadataService,
+      ),
+    );
+    if (selected == null || !mounted) return;
+
+    setState(() => _isBusy = true);
+    try {
+      final resolved = selected.rating == null
+          ? await _metadataService.enrichCandidateRating(selected)
+          : selected;
+
+      await widget.libraryController.updateBookMetadata(
+        path: book.path,
+        title: resolved.title,
+        author: resolved.author ?? book.author,
+        synopsis: resolved.synopsis ?? book.synopsis,
+        publishedYear: resolved.publishedYear ?? book.publishedYear,
+        rating: resolved.rating ?? book.rating,
+        ratingsCount: resolved.ratingsCount ?? book.ratingsCount,
+      );
+
+      if (resolved.coverUrl != null && resolved.coverUrl!.isNotEmpty) {
+        final savedCover = await _metadataService.downloadAndSaveCustomCover(
+          bookPath: book.path,
+          imageUrl: resolved.coverUrl!,
+          previousCustomCoverPath: book.customCoverPath,
+        );
+        if (savedCover != null) {
+          await widget.libraryController.updateCustomCoverPath(
+            path: book.path,
+            customCoverPath: savedCover,
+          );
+        }
+      }
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Metadados atualizados com sucesso.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Não foi possível salvar os metadados.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isBusy = false);
+      }
+    }
+  }
+
+  Future<void> _openAlternativeCoversSheet(Book book) async {
+    final queryParts = <String>[
+      cleanSearchQueryFromFilename(book.title),
+      if (book.author != null && book.author!.trim().isNotEmpty)
+        book.author!.trim(),
+    ];
+
+    final selected = await showModalBottomSheet<AlternativeCoverOption>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => _AlternativeCoversSheet(
+        initialQuery: queryParts.join(' '),
+        metadataService: _metadataService,
+      ),
+    );
+    if (selected == null || !mounted) return;
+
+    setState(() => _isBusy = true);
+    try {
+      final savedPath = await _metadataService.downloadAndSaveCustomCover(
+        bookPath: book.path,
+        imageUrl: selected.imageUrl,
+        previousCustomCoverPath: book.customCoverPath,
+      );
+      if (savedPath != null) {
+        await widget.libraryController.updateCustomCoverPath(
+          path: book.path,
+          customCoverPath: savedPath,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Capa alternativa aplicada!')),
+          );
+        }
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Não foi possível baixar essa capa.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Erro ao baixar capa alternativa.')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isBusy = false);
+      }
+    }
+  }
+
+  Future<void> _showCoverPreview(Book book) async {
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black87,
+      builder: (dialogContext) {
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: EdgeInsets.zero,
+          child: Stack(
+            children: <Widget>[
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => Navigator.of(dialogContext).pop(),
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: GestureDetector(
+                        onTap: () {},
+                        child: InteractiveViewer(
+                          minScale: 0.8,
+                          maxScale: 4.0,
+                          child: SizedBox(
+                            width: 300,
+                            height: 440,
+                            child: BookCover(
+                              book: book,
+                              borderRadius: 12,
+                              cacheWidth: 900,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              SafeArea(
+                child: Align(
+                  alignment: Alignment.topRight,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: IconButton.filled(
+                      style: IconButton.styleFrom(
+                        backgroundColor: Colors.black54,
+                        foregroundColor: Colors.white,
+                      ),
+                      tooltip: 'Fechar visualização',
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _restoreOriginalCover(Book book) async {
+    await _metadataService.deleteCustomCoverFile(book.customCoverPath);
+    await widget.libraryController.updateCustomCoverPath(
+      path: book.path,
+      customCoverPath: null,
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Capa original restaurada.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return AnimatedBuilder(
+      animation: widget.libraryController,
+      builder: (context, _) {
+        final book = _currentBook;
+        if (book == null) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Detalhes')),
+            body: const Center(child: Text('Livro não encontrado.')),
+          );
+        }
+
+        final unit = book.format == BookFormat.epub ? 'Capítulo' : 'Página';
+        final progressText = book.hasStarted && book.pageCount > 0
+            ? '$unit ${book.currentPage} de ${book.pageCount} (${book.progressPercent}%)'
+            : (book.hasStarted ? '$unit ${book.currentPage}' : 'Não iniciado');
+
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('Detalhes do livro'),
+            actions: <Widget>[
+              IconButton(
+                tooltip: book.isFavorite ? 'Remover favorito' : 'Favoritar',
+                onPressed: () => widget.libraryController.toggleFavorite(book),
+                icon: Icon(
+                  book.isFavorite
+                      ? Icons.bookmark_rounded
+                      : Icons.bookmark_border_rounded,
+                ),
+              ),
+            ],
+          ),
+          body: Stack(
+            children: <Widget>[
+              ListView(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  12,
+                  20,
+                  32 + MediaQuery.paddingOf(context).bottom,
+                ),
+                children: <Widget>[
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: <Widget>[
+                      SizedBox(
+                        width: 196,
+                        height: 288,
+                        child: GestureDetector(
+                          onTap: () => _showCoverPreview(book),
+                          child: BookCover(
+                            book: book,
+                            borderRadius: 12,
+                            cacheWidth: 600,
+                            onCoverResolved: (coverPath) {
+                              widget.libraryController.updateCoverPath(
+                                path: book.path,
+                                coverPath: coverPath,
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colorScheme.primary.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          book.formatLabel,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colorScheme.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        book.title,
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          height: 1.25,
+                        ),
+                      ),
+                      if (book.author != null &&
+                          book.author!.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 6),
+                        Text(
+                          book.author!,
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color:
+                                colorScheme.onSurface.withValues(alpha: 0.8),
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                      if (book.publishedYear != null ||
+                          book.rating != null) ...<Widget>[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 12,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: <Widget>[
+                            if (book.publishedYear != null)
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Icon(
+                                    Icons.calendar_today_outlined,
+                                    size: 14,
+                                    color: colorScheme.onSurface
+                                        .withValues(alpha: 0.65),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '${book.publishedYear}',
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                ],
+                              ),
+                            if (book.rating != null)
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  const Icon(
+                                    Icons.star_rounded,
+                                    size: 16,
+                                    color: Color(0xFFD49A2A),
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    book.ratingsCount != null &&
+                                            book.ratingsCount! > 0
+                                        ? '${book.rating!.toStringAsFixed(1)} (${book.ratingsCount})'
+                                        : book.rating!.toStringAsFixed(1),
+                                    style:
+                                        theme.textTheme.bodySmall?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () => _openReader(book),
+                      icon: const Icon(Icons.menu_book_rounded),
+                      label: Text(
+                        book.hasStarted ? 'Continuar lendo' : 'Abrir livro',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 12,
+                            ),
+                          ),
+                          onPressed: _isBusy
+                              ? null
+                              : () => _openMetadataSearchSheet(book),
+                          icon: const Icon(Icons.travel_explore_rounded, size: 18),
+                          label: const FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'Buscar metadados',
+                              maxLines: 1,
+                              softWrap: false,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 12,
+                            ),
+                          ),
+                          onPressed: _isBusy
+                              ? null
+                              : () => _openAlternativeCoversSheet(book),
+                          icon: const Icon(Icons.photo_library_outlined, size: 18),
+                          label: const FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'Capas alternativas',
+                              maxLines: 1,
+                              softWrap: false,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (book.customCoverPath != null &&
+                      book.customCoverPath!.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed:
+                            _isBusy ? null : () => _restoreOriginalCover(book),
+                        icon: const Icon(Icons.restore_rounded, size: 18),
+                        label: const Text('Restaurar capa original'),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 20),
+                  Text(
+                    'Sinopse',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontFamily: 'serif',
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Text(
+                        (book.synopsis != null && book.synopsis!.isNotEmpty)
+                            ? book.synopsis!
+                            : 'Nenhuma sinopse salva ainda. Toque em "Buscar metadados" para puxar autor, ano, avaliações e sinopse automaticamente.',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          height: 1.5,
+                          color: (book.synopsis != null &&
+                                  book.synopsis!.isNotEmpty)
+                              ? colorScheme.onSurface
+                              : colorScheme.onSurface.withValues(alpha: 0.68),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    'Informações do arquivo',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontFamily: 'serif',
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Card(
+                    child: Column(
+                      children: <Widget>[
+                        ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.trending_up_rounded),
+                          title: const Text('Progresso'),
+                          trailing: Text(progressText),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.folder_outlined),
+                          title: const Text('Pasta'),
+                          trailing: Text(book.folderName),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.data_usage_rounded),
+                          title: const Text('Tamanho'),
+                          trailing: Text(book.formattedSize),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.insert_drive_file_outlined),
+                          title: const Text('Caminho'),
+                          subtitle: Text(
+                            book.path,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (_isBusy)
+                Positioned.fill(
+                  child: Container(
+                    color: Colors.black26,
+                    alignment: Alignment.center,
+                    child: const CircularProgressIndicator(),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _MetadataSearchSheet extends StatefulWidget {
+  const _MetadataSearchSheet({
+    required this.initialQuery,
+    required this.metadataService,
+  });
+
+  final String initialQuery;
+  final BookMetadataService metadataService;
+
+  @override
+  State<_MetadataSearchSheet> createState() => _MetadataSearchSheetState();
+}
+
+class _MetadataSearchSheetState extends State<_MetadataSearchSheet> {
+  late final TextEditingController _controller;
+  List<BookMetadataCandidate> _results = const <BookMetadataCandidate>[];
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialQuery);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _search();
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    final query = _controller.text.trim();
+    if (query.isEmpty) {
+      setState(() {
+        _results = const <BookMetadataCandidate>[];
+        _isLoading = false;
+      });
+      return;
+    }
+
+    setState(() => _isLoading = true);
+    final languageCode = Localizations.maybeLocaleOf(context)?.languageCode;
+    final items = await widget.metadataService.searchMetadata(
+      query,
+      languageCode: languageCode,
+    );
+    if (!mounted) return;
+    setState(() {
+      _results = items;
+      _isLoading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.78,
+      minChildSize: 0.45,
+      maxChildSize: 0.94,
+      builder: (context, scrollController) {
+        return Column(
+          children: <Widget>[
+            const SizedBox(height: 10),
+            Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: colorScheme.outline.withValues(alpha: 0.5),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: TextField(
+                      controller: _controller,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) => _search(),
+                      decoration: const InputDecoration(
+                        hintText: 'Título ou autor do livro...',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.search_rounded),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _isLoading ? null : _search,
+                    child: const Text('Buscar'),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: _isLoading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _results.isEmpty
+                      ? const Center(
+                          child: Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Text(
+                              'Nenhum resultado encontrado. Tente simplificar o nome ou incluir o autor.',
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        )
+                      : ListView.separated(
+                          controller: scrollController,
+                          padding: EdgeInsets.only(bottom: 16 + bottomInset),
+                          itemCount: _results.length,
+                          separatorBuilder: (_, _) => const Divider(height: 1),
+                          itemBuilder: (context, index) {
+                            final item = _results[index];
+                            final metaParts = <String>[
+                              if (item.author != null) item.author!,
+                              if (item.publishedYear != null)
+                                '${item.publishedYear}',
+                              if (item.rating != null)
+                                '★ ${item.rating!.toStringAsFixed(1)}',
+                              item.source,
+                            ];
+
+                            return ListTile(
+                              leading: item.coverUrl != null
+                                  ? ClipRRect(
+                                      borderRadius: BorderRadius.circular(4),
+                                      child: Image.network(
+                                        item.coverUrl!,
+                                        width: 42,
+                                        height: 60,
+                                        fit: BoxFit.cover,
+                                        errorBuilder: (_, _, _) =>
+                                            const Icon(Icons.book_outlined),
+                                      ),
+                                    )
+                                  : const Icon(Icons.book_outlined),
+                              title: Text(
+                                item.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              subtitle: Text(
+                                metaParts.join(' • '),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              onTap: () => Navigator.of(context).pop(item),
+                            );
+                          },
+                        ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _AlternativeCoversSheet extends StatefulWidget {
+  const _AlternativeCoversSheet({
+    required this.initialQuery,
+    required this.metadataService,
+  });
+
+  final String initialQuery;
+  final BookMetadataService metadataService;
+
+  @override
+  State<_AlternativeCoversSheet> createState() =>
+      _AlternativeCoversSheetState();
+}
+
+class _AlternativeCoversSheetState extends State<_AlternativeCoversSheet> {
+  late final TextEditingController _controller;
+  List<AlternativeCoverOption> _covers = const <AlternativeCoverOption>[];
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialQuery);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _search();
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    final query = _controller.text.trim();
+    if (query.isEmpty) {
+      setState(() {
+        _covers = const <AlternativeCoverOption>[];
+        _isLoading = false;
+      });
+      return;
+    }
+
+    setState(() => _isLoading = true);
+    final languageCode = Localizations.maybeLocaleOf(context)?.languageCode;
+    final items = await widget.metadataService.searchAlternativeCovers(
+      query,
+      languageCode: languageCode,
+    );
+    if (!mounted) return;
+    setState(() {
+      _covers = items;
+      _isLoading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.78,
+      minChildSize: 0.45,
+      maxChildSize: 0.94,
+      builder: (context, scrollController) {
+        return Column(
+          children: <Widget>[
+            const SizedBox(height: 10),
+            Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: colorScheme.outline.withValues(alpha: 0.5),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: TextField(
+                      controller: _controller,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) => _search(),
+                      decoration: const InputDecoration(
+                        hintText: 'Buscar capas alternativas...',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.search_rounded),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _isLoading ? null : _search,
+                    child: const Text('Buscar'),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: _isLoading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _covers.isEmpty
+                      ? const Center(
+                          child: Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Text(
+                              'Nenhuma capa encontrada para esta busca.',
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        )
+                      : GridView.builder(
+                          controller: scrollController,
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            16,
+                            16,
+                            16 + bottomInset,
+                          ),
+                          gridDelegate:
+                              const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 2,
+                            mainAxisSpacing: 16,
+                            crossAxisSpacing: 14,
+                            childAspectRatio: 0.64,
+                          ),
+                          itemCount: _covers.length,
+                          itemBuilder: (context, index) {
+                            final cover = _covers[index];
+                            return InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () => Navigator.of(context).pop(cover),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: <Widget>[
+                                  Expanded(
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: Container(
+                                        color: colorScheme.surfaceContainerLow,
+                                        alignment: Alignment.center,
+                                        child: Image.network(
+                                          cover.imageUrl,
+                                          fit: BoxFit.contain,
+                                          errorBuilder: (_, _, _) => Container(
+                                            color: colorScheme.surfaceContainer,
+                                            alignment: Alignment.center,
+                                            child: const Icon(
+                                              Icons.broken_image_outlined,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    cover.source,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: theme.textTheme.labelSmall,
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}

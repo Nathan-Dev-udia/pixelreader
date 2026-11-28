@@ -19,6 +19,8 @@ Registro vivo do que o aplicativo já faz até o momento.
 - [x] Card **"Continuar lendo"** no topo da estante com barra de progresso e retomada direta.
 - [x] Busca por título/pasta, filtro de favoritos e ordenação (Recentes, Título A-Z, Mais novos).
 - [x] Modos de visualização da biblioteca: **Grade**, **Resumida** e **Completa**.
+- [x] Menu rápido ao pressionar e segurar um livro (**Abrir**, **Ver detalhes**, **Favoritar**).
+- [x] Tela de **Detalhes do livro** com autor, ano de lançamento, avaliação, sinopse, busca online via **Google Books + Open Library** (sem login) e download de **capas alternativas** salvas offline (com opção de restaurar a capa original).
 
 ## Leitor de PDF
 

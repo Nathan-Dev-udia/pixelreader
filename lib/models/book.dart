@@ -18,6 +18,12 @@ class Book {
     this.chapterProgress = 0.0,
     this.lastReadAt,
     this.coverPath,
+    this.customCoverPath,
+    this.author,
+    this.synopsis,
+    this.publishedYear,
+    this.rating,
+    this.ratingsCount,
     this.isFavorite = false,
   });
 
@@ -32,7 +38,21 @@ class Book {
   final double chapterProgress;
   final int? lastReadAt;
   final String? coverPath;
+  final String? customCoverPath;
+  final String? author;
+  final String? synopsis;
+  final int? publishedYear;
+  final double? rating;
+  final int? ratingsCount;
   final bool isFavorite;
+
+  /// Caminho da capa priorizando a capa alternativa escolhida pelo usuário.
+  String? get effectiveCoverPath {
+    if (customCoverPath != null && customCoverPath!.isNotEmpty) {
+      return customCoverPath;
+    }
+    return coverPath;
+  }
 
   /// Formato detectado pela extensão do arquivo.
   BookFormat get format {
@@ -90,6 +110,13 @@ class Book {
     bool clearLastReadAt = false,
     String? coverPath,
     bool clearCoverPath = false,
+    String? customCoverPath,
+    bool clearCustomCoverPath = false,
+    String? author,
+    String? synopsis,
+    int? publishedYear,
+    double? rating,
+    int? ratingsCount,
     bool? isFavorite,
   }) {
     return Book(
@@ -104,6 +131,14 @@ class Book {
       chapterProgress: chapterProgress ?? this.chapterProgress,
       lastReadAt: clearLastReadAt ? null : (lastReadAt ?? this.lastReadAt),
       coverPath: clearCoverPath ? null : (coverPath ?? this.coverPath),
+      customCoverPath: clearCustomCoverPath
+          ? null
+          : (customCoverPath ?? this.customCoverPath),
+      author: author ?? this.author,
+      synopsis: synopsis ?? this.synopsis,
+      publishedYear: publishedYear ?? this.publishedYear,
+      rating: rating ?? this.rating,
+      ratingsCount: ratingsCount ?? this.ratingsCount,
       isFavorite: isFavorite ?? this.isFavorite,
     );
   }
@@ -121,6 +156,12 @@ class Book {
       'chapter_progress': chapterProgress,
       'last_read_at': lastReadAt,
       'cover_path': coverPath,
+      'custom_cover_path': customCoverPath,
+      'author': author,
+      'synopsis': synopsis,
+      'published_year': publishedYear,
+      'rating': rating,
+      'ratings_count': ratingsCount,
       'is_favorite': isFavorite ? 1 : 0,
     };
   }
@@ -138,6 +179,12 @@ class Book {
       chapterProgress: (map['chapter_progress'] as num?)?.toDouble() ?? 0.0,
       lastReadAt: (map['last_read_at'] as num?)?.toInt(),
       coverPath: map['cover_path'] as String?,
+      customCoverPath: map['custom_cover_path'] as String?,
+      author: map['author'] as String?,
+      synopsis: map['synopsis'] as String?,
+      publishedYear: (map['published_year'] as num?)?.toInt(),
+      rating: (map['rating'] as num?)?.toDouble(),
+      ratingsCount: (map['ratings_count'] as num?)?.toInt(),
       isFavorite: ((map['is_favorite'] as num?)?.toInt() ?? 0) == 1,
     );
   }

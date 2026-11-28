@@ -11,7 +11,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const _dbName = 'pixelreader.db';
-  static const _dbVersion = 2;
+  static const _dbVersion = 3;
   static const _booksTable = 'books';
 
   Database? _database;
@@ -37,6 +37,12 @@ class AppDatabase {
             chapter_progress REAL NOT NULL DEFAULT 0.0,
             last_read_at INTEGER,
             cover_path TEXT,
+            custom_cover_path TEXT,
+            author TEXT,
+            synopsis TEXT,
+            published_year INTEGER,
+            rating REAL,
+            ratings_count INTEGER,
             is_favorite INTEGER NOT NULL DEFAULT 0
           )
         ''');
@@ -51,6 +57,22 @@ class AppDatabase {
         if (oldVersion < 2) {
           await db.execute(
             'ALTER TABLE $_booksTable ADD COLUMN chapter_progress REAL NOT NULL DEFAULT 0.0',
+          );
+        }
+        if (oldVersion < 3) {
+          await db.execute(
+            'ALTER TABLE $_booksTable ADD COLUMN custom_cover_path TEXT',
+          );
+          await db.execute('ALTER TABLE $_booksTable ADD COLUMN author TEXT');
+          await db.execute(
+            'ALTER TABLE $_booksTable ADD COLUMN synopsis TEXT',
+          );
+          await db.execute(
+            'ALTER TABLE $_booksTable ADD COLUMN published_year INTEGER',
+          );
+          await db.execute('ALTER TABLE $_booksTable ADD COLUMN rating REAL');
+          await db.execute(
+            'ALTER TABLE $_booksTable ADD COLUMN ratings_count INTEGER',
           );
         }
       },
@@ -128,7 +150,6 @@ class AppDatabase {
           batch.update(
             _booksTable,
             <String, Object?>{
-              'title': file.title,
               'folder_path': file.folderPath,
               'file_size': file.fileSize,
               'modified_at': file.modifiedAt,
@@ -187,6 +208,44 @@ class AppDatabase {
     await db.update(
       _booksTable,
       <String, Object?>{'cover_path': coverPath},
+      where: 'path = ?',
+      whereArgs: <Object?>[path],
+    );
+  }
+
+  Future<void> updateCustomCoverPath({
+    required String path,
+    required String? customCoverPath,
+  }) async {
+    final db = await database;
+    await db.update(
+      _booksTable,
+      <String, Object?>{'custom_cover_path': customCoverPath},
+      where: 'path = ?',
+      whereArgs: <Object?>[path],
+    );
+  }
+
+  Future<void> updateBookMetadata({
+    required String path,
+    required String title,
+    String? author,
+    String? synopsis,
+    int? publishedYear,
+    double? rating,
+    int? ratingsCount,
+  }) async {
+    final db = await database;
+    await db.update(
+      _booksTable,
+      <String, Object?>{
+        'title': title,
+        'author': author,
+        'synopsis': synopsis,
+        'published_year': publishedYear,
+        'rating': rating,
+        'ratings_count': ratingsCount,
+      },
       where: 'path = ?',
       whereArgs: <Object?>[path],
     );
