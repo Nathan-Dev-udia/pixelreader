@@ -8,6 +8,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 
+import 'epub_parser.dart';
+
 class _EncodeCoverRequest {
   const _EncodeCoverRequest({
     required this.pixels,
@@ -32,11 +34,23 @@ Uint8List _encodeCoverJpg(_EncodeCoverRequest request) {
   return Uint8List.fromList(img.encodeJpg(decoded, quality: 82));
 }
 
-/// Gera e armazena em cache miniaturas da primeira página de PDFs.
+Uint8List? _resizeImageToCoverJpg(Uint8List rawBytes) {
+  final decoded = img.decodeImage(rawBytes);
+  if (decoded == null) return null;
+  final resized = decoded.width > 240
+      ? img.copyResize(
+          decoded,
+          width: 240,
+          interpolation: img.Interpolation.average,
+        )
+      : decoded;
+  return Uint8List.fromList(img.encodeJpg(resized, quality: 84));
+}
+
+/// Gera e armazena em cache miniaturas da capa de PDFs (página 1) e EPUBs.
 ///
 /// Usa fila sequencial (1 tarefa por vez), codificação JPEG fora da UI thread
-/// (`compute`) e suporte a pausa quando o leitor está aberto para não disputar
-/// o worker nativo do PDFium nem bloquear a thread principal.
+/// (`compute`) e suporte a pausa quando o leitor está aberto.
 class CoverService {
   CoverService._();
 
@@ -77,9 +91,9 @@ class CoverService {
     return dir;
   }
 
-  /// Garante que exista uma capa renderizada em disco para [pdfPath].
+  /// Garante que exista uma capa renderizada em disco para [bookPath].
   /// Retorna o caminho do JPEG gerado ou `null` caso não seja possível renderizar.
-  Future<String?> ensureCover(String pdfPath, {String? existingCoverPath}) async {
+  Future<String?> ensureCover(String bookPath, {String? existingCoverPath}) async {
     if (existingCoverPath != null && existingCoverPath.isNotEmpty) {
       if (await File(existingCoverPath).exists()) {
         return existingCoverPath;
@@ -87,21 +101,21 @@ class CoverService {
     }
 
     final coversDir = await _getCoversDir();
-    final targetPath = p.join(coversDir.path, '${_fnv1aHash(pdfPath)}.jpg');
+    final targetPath = p.join(coversDir.path, '${_fnv1aHash(bookPath)}.jpg');
     if (await File(targetPath).exists()) {
       return targetPath;
     }
 
-    final running = _inFlight[pdfPath];
+    final running = _inFlight[bookPath];
     if (running != null) return running;
 
     final completer = Completer<String?>();
     final future = completer.future;
-    _inFlight[pdfPath] = future;
+    _inFlight[bookPath] = future;
 
     _queue.add(
       _CoverJob(
-        pdfPath: pdfPath,
+        bookPath: bookPath,
         targetPath: targetPath,
         completer: completer,
       ),
@@ -111,7 +125,7 @@ class CoverService {
     try {
       return await future;
     } finally {
-      _inFlight.remove(pdfPath);
+      _inFlight.remove(bookPath);
     }
   }
 
@@ -129,14 +143,41 @@ class CoverService {
   }
 
   Future<void> _runJob(_CoverJob job) async {
-    PdfDocument? doc;
     try {
-      if (!await File(job.pdfPath).exists()) {
+      if (!await File(job.bookPath).exists()) {
         job.completer.complete(null);
         return;
       }
 
-      doc = await PdfDocument.openFile(job.pdfPath);
+      if (job.bookPath.toLowerCase().endsWith('.epub')) {
+        await _runEpubJob(job);
+      } else {
+        await _runPdfJob(job);
+      }
+    } catch (_) {
+      job.completer.complete(null);
+    }
+  }
+
+  Future<void> _runEpubJob(_CoverJob job) async {
+    final coverBytes = await EpubParser.extractCoverBytes(job.bookPath);
+    if (coverBytes == null) {
+      job.completer.complete(null);
+      return;
+    }
+    final jpgBytes = await compute(_resizeImageToCoverJpg, coverBytes);
+    if (jpgBytes == null) {
+      job.completer.complete(null);
+      return;
+    }
+    await File(job.targetPath).writeAsBytes(jpgBytes, flush: false);
+    job.completer.complete(job.targetPath);
+  }
+
+  Future<void> _runPdfJob(_CoverJob job) async {
+    PdfDocument? doc;
+    try {
+      doc = await PdfDocument.openFile(job.bookPath);
       if (doc.pages.isEmpty) {
         job.completer.complete(null);
         return;
@@ -176,8 +217,6 @@ class CoverService {
 
       await File(job.targetPath).writeAsBytes(encodedBytes, flush: false);
       job.completer.complete(job.targetPath);
-    } catch (_) {
-      job.completer.complete(null);
     } finally {
       await doc?.dispose();
     }
@@ -203,12 +242,12 @@ class CoverService {
 
 class _CoverJob {
   _CoverJob({
-    required this.pdfPath,
+    required this.bookPath,
     required this.targetPath,
     required this.completer,
   });
 
-  final String pdfPath;
+  final String bookPath;
   final String targetPath;
   final Completer<String?> completer;
 }

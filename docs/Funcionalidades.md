@@ -12,10 +12,10 @@ Registro vivo do que o aplicativo já faz até o momento.
 
 ## Biblioteca e Pastas
 
-- [x] Seleção de uma ou mais pastas específicas do dispositivo para leitura de PDFs (evitando varredura global lenta por padrão).
+- [x] Seleção de uma ou mais pastas específicas do dispositivo para leitura de PDFs e EPUBs (evitando varredura global lenta por padrão).
 - [x] Opção explícita **"Ler todos os documentos"** para escanear o armazenamento principal quando o usuário preferir.
 - [x] Varredura de arquivos em `Isolate` separado (`compute`) para manter a interface fluida.
-- [x] Geração lazy de capas a partir da página 1 dos PDFs com fila limitada (2 jobs simultâneos) e cache em disco.
+- [x] Geração lazy de capas (página 1 de PDFs e capa embutida de EPUBs) com fila sequencial e cache JPEG em disco.
 - [x] Card **"Continuar lendo"** no topo da estante com barra de progresso e retomada direta.
 - [x] Busca por título/pasta, filtro de favoritos e ordenação (Recentes, Título A-Z, Mais novos).
 - [x] Modos de visualização da biblioteca: **Grade**, **Resumida** e **Completa**.
@@ -29,8 +29,16 @@ Registro vivo do que o aplicativo já faz até o momento.
 - [x] **Miniaturas de páginas** em grade para navegação visual rápida em documentos longos.
 - [x] **Busca interna** no texto do PDF com destaque direto na página, navegação entre ocorrências e lista com trecho de contexto.
 - [x] **Histórico de saltos** com botão flutuante para voltar rapidamente à página anterior após pular via sumário, miniaturas, busca ou links internos.
-- [x] Temas de leitura aplicados no leitor: **Dia**, **Sépia**, **Noite** e **Console**.
-- [x] Botão para favoritar documento e trava de orientação (livre, retrato ou paisagem) dentro do leitor.
+- [x] **Modo Leitura (Reflow) opcional para PDF:** extrai texto corrido da página atual mantendo o **Modo Documento** como padrão, com aviso ao ativar pela primeira vez.
+- [x] Temas de leitura aplicados no leitor: **Dia**, **Sépia**, **Noite** (cinza-carvão ergonômico) e **Console**.
+- [x] Botão para favoritar documento e seletor de orientação explícita (Rotação livre, Retrato, Paisagem Esquerda ou Paisagem Direita), ajustando automaticamente a largura da página com zoom ao deitar o PDF.
+
+## Leitor de EPUB (Estilo Kindle)
+
+- [x] Parser leve de EPUB em `Isolate` separado (capítulos, entidades HTML/acentos, itálico/negrito, citações, sumário e capa embutida).
+- [x] Leitura paginada em tela cheia com **deslize horizontal** entre páginas e capítulos, toque nas bordas/centro e retomada automática.
+- [x] Painel **`Aa` (Fonte e Layout)** compartilhado com o Reflow de PDF: 7 opções de fontes offline (Serifa, Literária, Clássica, Slab, Sem Serifa, Lato, Mono), tamanho de fonte, espaçamento entre linhas e parágrafos, margens (Estreita, Média, Larga), alinhamento (Justificado / À esquerda) e cor da página.
+- [x] Sumário de capítulos, busca textual em todo o livro com trecho de contexto e histórico de saltos.
 
 ---
 

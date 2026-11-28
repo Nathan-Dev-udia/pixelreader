@@ -70,6 +70,34 @@ enum ReadingTheme {
   final Color chromeForeground;
   final Color swatchColor;
 
+  /// Fundo da página para modos de leitura fluida (EPUB e PDF Reflow).
+  Color get readerPageBackground {
+    switch (this) {
+      case ReadingTheme.day:
+        return const Color(0xFFFAF7F0);
+      case ReadingTheme.sepia:
+        return const Color(0xFFF2E6CF);
+      case ReadingTheme.night:
+        return const Color(0xFF1F2022);
+      case ReadingTheme.console:
+        return const Color(0xFF0E1510);
+    }
+  }
+
+  /// Cor do texto principal para modos de leitura fluida (EPUB e PDF Reflow).
+  Color get readerTextColor {
+    switch (this) {
+      case ReadingTheme.day:
+        return const Color(0xFF1E1D1A);
+      case ReadingTheme.sepia:
+        return const Color(0xFF3E3022);
+      case ReadingTheme.night:
+        return const Color(0xFFCAC8C2);
+      case ReadingTheme.console:
+        return const Color(0xFFB2DFB4);
+    }
+  }
+
   /// Filtro de cor aplicado sobre as páginas do PDF para conforto visual.
   ColorFilter? get pageColorFilter {
     switch (this) {

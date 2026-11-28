@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/services/settings_service.dart';
 import '../core/theme/app_theme.dart';
+import '../models/reader_typography.dart';
 
 /// Gerencia preferências persistidas e notifica a UI quando alteradas.
 class SettingsController extends ChangeNotifier {
@@ -10,7 +11,8 @@ class SettingsController extends ChangeNotifier {
         _scanAllStorage = _service.getScanAllStorage(),
         _appThemeMode = _service.getAppThemeMode(),
         _readingTheme = _service.getReadingTheme(),
-        _libraryViewMode = _service.getLibraryViewMode();
+        _libraryViewMode = _service.getLibraryViewMode(),
+        _typography = _service.getReaderTypography();
 
   final SettingsService _service;
 
@@ -19,12 +21,14 @@ class SettingsController extends ChangeNotifier {
   ThemeMode _appThemeMode;
   ReadingTheme _readingTheme;
   LibraryViewMode _libraryViewMode;
+  ReaderTypographySettings _typography;
 
   List<String> get watchedFolders => List<String>.unmodifiable(_watchedFolders);
   bool get scanAllStorage => _scanAllStorage;
   ThemeMode get appThemeMode => _appThemeMode;
   ReadingTheme get readingTheme => _readingTheme;
   LibraryViewMode get libraryViewMode => _libraryViewMode;
+  ReaderTypographySettings get typography => _typography;
 
   bool get hasSourcesConfigured => _scanAllStorage || _watchedFolders.isNotEmpty;
 
@@ -74,6 +78,16 @@ class SettingsController extends ChangeNotifier {
     _libraryViewMode = mode;
     await _service.setLibraryViewMode(mode);
     notifyListeners();
+  }
+
+  Future<void> updateTypography(ReaderTypographySettings settings) async {
+    _typography = settings;
+    notifyListeners();
+    await _service.setReaderTypography(settings);
+  }
+
+  Future<void> resetTypography() {
+    return updateTypography(ReaderTypographySettings.defaults);
   }
 
   String _normalizePath(String path) {

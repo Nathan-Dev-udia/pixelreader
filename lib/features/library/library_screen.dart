@@ -5,6 +5,7 @@ import '../../controllers/settings_controller.dart';
 import '../../core/services/folder_picker_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/book.dart';
+import '../reader/epub_reader_screen.dart';
 import '../reader/reader_screen.dart';
 import 'widgets/book_cover.dart';
 
@@ -37,11 +38,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _openBook(Book book) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (context) => ReaderScreen(
-          book: book,
-          settingsController: widget.settingsController,
-          libraryController: widget.libraryController,
-        ),
+        builder: (context) => book.format == BookFormat.epub
+            ? EpubReaderScreen(
+                book: book,
+                settingsController: widget.settingsController,
+                libraryController: widget.libraryController,
+              )
+            : ReaderScreen(
+                book: book,
+                settingsController: widget.settingsController,
+                libraryController: widget.libraryController,
+              ),
       ),
     );
   }
@@ -477,7 +484,7 @@ class _EmptySetupState extends StatelessWidget {
                 child: FilledButton.icon(
                   onPressed: onPickFolder,
                   icon: const Icon(Icons.create_new_folder_outlined),
-                  label: const Text('Escolher pasta de PDFs'),
+                  label: const Text('Escolher pasta de livros'),
                 ),
               ),
               const SizedBox(height: 10),
@@ -512,9 +519,10 @@ class _ContinueReadingCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final unit = book.format == BookFormat.epub ? 'Capítulo' : 'Página';
     final pageText = book.pageCount > 0
-        ? 'Página ${book.currentPage} de ${book.pageCount} (${book.progressPercent}%)'
-        : 'Página ${book.currentPage}';
+        ? '$unit ${book.currentPage} de ${book.pageCount} (${book.progressPercent}%)'
+        : '$unit ${book.currentPage}';
 
     return Card(
       child: InkWell(
@@ -688,14 +696,19 @@ class _BookCompactTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final unitShort = book.format == BookFormat.epub ? 'Cap.' : 'Pág.';
     final subtitle = book.hasStarted && book.pageCount > 0
-        ? '${book.folderName} • Pág. ${book.currentPage}/${book.pageCount} (${book.progressPercent}%)'
+        ? '${book.folderName} • $unitShort ${book.currentPage}/${book.pageCount} (${book.progressPercent}%)'
         : '${book.folderName} • ${book.formattedSize}';
 
     return Card(
       child: ListTile(
         onTap: onTap,
-        leading: const Icon(Icons.picture_as_pdf_outlined),
+        leading: Icon(
+          book.format == BookFormat.epub
+              ? Icons.auto_stories_outlined
+              : Icons.picture_as_pdf_outlined,
+        ),
         title: Text(
           book.title,
           maxLines: 1,

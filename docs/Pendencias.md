@@ -26,14 +26,16 @@ Lista de tarefas e funcionalidades planejadas para o desenvolvimento do **PixelR
 
 ## Formatos Suportados
 
-- [x] Suporte básico a PDF (leitura, progresso, capa e navegação).
-- [ ] Suporte a EPUB, MOBI, AZW3, FB2, DOC, DOCX, RTF, TXT, CHM e DjVu.
+- [x] Suporte básico a PDF (leitura, progresso, capa, navegação e Modo Leitura Reflow opcional).
+- [x] Suporte a EPUB (leitura estilo Kindle, capa, sumário e busca).
+- [ ] Suporte a MOBI, AZW3, FB2, DOC, DOCX, RTF, TXT, CHM e DjVu.
 
 ## Experiência de Leitura e Navegação
 
-- [x] Temas de leitura: Dia, Noite (fundo escuro), Sépia e Console.
+- [x] Temas de leitura: Dia, Noite (cinza-carvão), Sépia e Console.
 - [ ] Ajuste fino de brilho deslizando o dedo na borda da tela.
-- [ ] Controle tipográfico (para formatos de texto/EPUB): fonte, tamanho, espaçamento entre linhas, margens, alinhamento (justificado ou à esquerda) e hifenização automática.
+- [x] Controle tipográfico (EPUB e PDF Reflow): fonte, tamanho, espaçamento entre linhas e parágrafos, margens e alinhamento (justificado ou à esquerda).
+- [ ] Hifenização automática no leitor fluido.
 - [ ] Fontes personalizadas ("Minhas fontes"): importar e instalar arquivos de fonte próprios.
 - [x] Miniaturas de páginas para navegação visual rápida em arquivos longos.
 - [x] Sumário (navegação entre capítulos) e histórico de saltos (voltar rapidamente após clicar em links internos ou notas de rodapé).
@@ -44,7 +46,7 @@ Lista de tarefas e funcionalidades planejadas para o desenvolvimento do **PixelR
 ## Recursos Avançados de Documentos
 
 - [ ] Recorte automático de margens (PDF e DjVu).
-- [ ] Modo de coluna única (reflow) para PDFs densos ou em duas colunas.
+- [x] Modo de coluna única (reflow) opcional para PDFs de texto corrido.
 - [ ] Notas de rodapé em pop-up (EPUB, FB2 e DOCX).
 - [ ] Modo multijanela (tela dividida lado a lado ou um acima do outro) e divisão de documentos.
 

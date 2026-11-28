@@ -9,21 +9,14 @@ import '../../controllers/settings_controller.dart';
 import '../../core/services/cover_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/book.dart';
+import '../../models/reader_typography.dart';
 import 'jump_history.dart';
+import 'pdf_reflow_formatter.dart';
+import 'widgets/reader_appearance_sheet.dart';
+import 'widgets/reader_orientation_sheet.dart';
 import 'widgets/reader_outline_sheet.dart';
 import 'widgets/reader_search_bar.dart';
 import 'widgets/reader_thumbnails_sheet.dart';
-
-enum _OrientationLock {
-  auto('Rotação livre', Icons.screen_rotation_rounded),
-  portrait('Retrato travado', Icons.stay_current_portrait_rounded),
-  landscape('Paisagem travada', Icons.stay_current_landscape_rounded);
-
-  const _OrientationLock(this.tooltip, this.icon);
-
-  final String tooltip;
-  final IconData icon;
-}
 
 enum _ReaderMenuAction {
   orientation,
@@ -58,6 +51,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   final PdfViewerController _viewerController = PdfViewerController();
   final JumpHistory _jumpHistory = JumpHistory();
+  final ScrollController _reflowScrollController = ScrollController();
+  final Map<int, List<String>> _reflowCache = <int, List<String>>{};
 
   PdfTextSearcher? _textSearcher;
   PdfDocument? _document;
@@ -68,8 +63,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
   bool _showControls = true;
   bool _showSearchBar = false;
   bool _isReady = false;
+  bool _reflowMode = false;
+  bool _shownReflowDisclaimer = false;
+  bool _isLoadingReflow = false;
   bool _suppressAutoJumpRecord = false;
-  _OrientationLock _orientationLock = _OrientationLock.auto;
+  ReaderOrientation _orientation = ReaderOrientation.auto;
+  Orientation? _lastViewportOrientation;
   Timer? _saveDebounce;
 
   @override
@@ -84,6 +83,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   @override
   void dispose() {
     _saveDebounce?.cancel();
+    _reflowScrollController.dispose();
     _textSearcher?.dispose();
     _persistProgressDeferred();
     CoverService.instance.resume();
@@ -147,33 +147,38 @@ class _ReaderScreenState extends State<ReaderScreen> {
     }
   }
 
-  Future<void> _cycleOrientationLock() async {
-    final next = switch (_orientationLock) {
-      _OrientationLock.auto => _OrientationLock.portrait,
-      _OrientationLock.portrait => _OrientationLock.landscape,
-      _OrientationLock.landscape => _OrientationLock.auto,
-    };
-
+  Future<void> _selectOrientation() async {
+    final selected = await ReaderOrientationSheet.show(
+      context,
+      current: _orientation,
+    );
+    if (selected == null || !mounted) return;
     setState(() {
-      _orientationLock = next;
+      _orientation = selected;
     });
+    await selected.apply();
+  }
 
-    switch (next) {
-      case _OrientationLock.auto:
-        await SystemChrome.setPreferredOrientations(
-          const <DeviceOrientation>[],
-        );
-      case _OrientationLock.portrait:
-        await SystemChrome.setPreferredOrientations(
-          const <DeviceOrientation>[DeviceOrientation.portraitUp],
-        );
-      case _OrientationLock.landscape:
-        await SystemChrome.setPreferredOrientations(
-          const <DeviceOrientation>[
-            DeviceOrientation.landscapeLeft,
-            DeviceOrientation.landscapeRight,
-          ],
-        );
+  Future<void> _fitPdfToCurrentOrientation({required bool isLandscape}) async {
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    if (!mounted || !_isReady || _reflowMode || !_viewerController.isReady) {
+      return;
+    }
+    if (_currentPage < 1 || _currentPage > _pageCount) return;
+
+    final matrix = isLandscape
+        ? _viewerController.calcMatrixFitWidthForPage(pageNumber: _currentPage)
+        : _viewerController.calcMatrixForFit(pageNumber: _currentPage);
+    if (matrix == null) return;
+
+    _suppressAutoJumpRecord = true;
+    try {
+      await _viewerController.goTo(
+        matrix,
+        duration: const Duration(milliseconds: 180),
+      );
+    } finally {
+      _suppressAutoJumpRecord = false;
     }
   }
 
@@ -196,6 +201,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
     setState(() {
       _currentPage = clamped;
     });
+    if (_reflowMode) {
+      _loadReflowPage(clamped);
+      if (_reflowScrollController.hasClients) {
+        _reflowScrollController.jumpTo(0);
+      }
+    }
     try {
       await _viewerController.goToPage(
         pageNumber: clamped,
@@ -215,6 +226,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
     setState(() {
       _currentPage = clamped;
     });
+    if (_reflowMode) {
+      _loadReflowPage(clamped);
+      if (_reflowScrollController.hasClients) {
+        _reflowScrollController.jumpTo(0);
+      }
+    }
     try {
       await _viewerController.goToPage(
         pageNumber: clamped,
@@ -224,6 +241,61 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _suppressAutoJumpRecord = false;
     }
     _scheduleSaveProgress();
+  }
+
+  Future<void> _toggleReflowMode() async {
+    if (!_isReady) return;
+    final nextMode = !_reflowMode;
+    setState(() {
+      _reflowMode = nextMode;
+    });
+
+    if (nextMode) {
+      await _loadReflowPage(_currentPage);
+      if (mounted && !_shownReflowDisclaimer) {
+        _shownReflowDisclaimer = true;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            duration: Duration(seconds: 4),
+            content: Text(
+              'Modo Leitura reorganiza o texto corrido. Tabelas, imagens e PDFs escaneados funcionam melhor no Modo Documento.',
+            ),
+          ),
+        );
+      }
+    } else {
+      await _viewerController.goToPage(
+        pageNumber: _currentPage,
+        duration: Duration.zero,
+      );
+    }
+  }
+
+  Future<void> _loadReflowPage(int pageNumber) async {
+    final doc = _document;
+    if (doc == null || pageNumber < 1 || pageNumber > doc.pages.length) {
+      return;
+    }
+    if (_reflowCache.containsKey(pageNumber)) return;
+
+    setState(() {
+      _isLoadingReflow = true;
+    });
+    try {
+      final rawText = await doc.pages[pageNumber - 1].loadText();
+      if (!mounted) return;
+      final paragraphs = formatPdfTextForReflow(rawText?.fullText ?? '');
+      setState(() {
+        _reflowCache[pageNumber] = paragraphs;
+        _isLoadingReflow = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _reflowCache[pageNumber] = const <String>[];
+        _isLoadingReflow = false;
+      });
+    }
   }
 
   Future<void> _openOutline() async {
@@ -310,6 +382,21 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final currentViewportOrientation = MediaQuery.orientationOf(context);
+    if (_isReady &&
+        !_reflowMode &&
+        _lastViewportOrientation != currentViewportOrientation) {
+      final wasNull = _lastViewportOrientation == null;
+      _lastViewportOrientation = currentViewportOrientation;
+      if (currentViewportOrientation == Orientation.landscape || !wasNull) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _fitPdfToCurrentOrientation(
+            isLandscape: currentViewportOrientation == Orientation.landscape,
+          );
+        });
+      }
+    }
+
     return AnimatedBuilder(
       animation: widget.settingsController,
       builder: (context, _) {
@@ -389,9 +476,16 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   _pageCount = total;
                   _currentPage = total > 0 ? _currentPage.clamp(1, total) : 1;
                   _isReady = true;
+                  _lastViewportOrientation = MediaQuery.orientationOf(context);
                 });
                 _persistProgress();
                 _loadOutline(document);
+                if (_lastViewportOrientation == Orientation.landscape &&
+                    !_reflowMode) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    _fitPdfToCurrentOrientation(isLandscape: true);
+                  });
+                }
               },
               onPageChanged: (pageNumber) {
                 if (!mounted || pageNumber == null) return;
@@ -419,10 +513,38 @@ class _ReaderScreenState extends State<ReaderScreen> {
         );
 
         return Scaffold(
-          backgroundColor: readingTheme.viewerBackground,
+          backgroundColor: _reflowMode
+              ? readingTheme.readerPageBackground
+              : readingTheme.viewerBackground,
           body: Stack(
             children: <Widget>[
-              Positioned.fill(child: viewer),
+              Positioned.fill(
+                child: Visibility(
+                  visible: !_reflowMode,
+                  maintainState: true,
+                  child: viewer,
+                ),
+              ),
+              if (_reflowMode)
+                Positioned.fill(
+                  child: _PdfReflowBody(
+                    scrollController: _reflowScrollController,
+                    isLoading: _isLoadingReflow,
+                    paragraphs: _reflowCache[_currentPage] ?? const <String>[],
+                    currentPage: _currentPage,
+                    pageCount: _pageCount,
+                    readingTheme: readingTheme,
+                    typography: widget.settingsController.typography,
+                    onTap: _toggleControls,
+                    onPrevPage: _currentPage > 1
+                        ? () => _jumpToPage(_currentPage - 1)
+                        : null,
+                    onNextPage: _currentPage < _pageCount
+                        ? () => _jumpToPage(_currentPage + 1)
+                        : null,
+                    onExitReflow: _toggleReflowMode,
+                  ),
+                ),
               if (_showSearchBar && _textSearcher != null)
                 Positioned(
                   top: 0,
@@ -453,12 +575,21 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   child: _ReaderTopBar(
                     title: widget.book.title,
                     isReady: _isReady,
+                    reflowMode: _reflowMode,
                     isFavorite: _isFavorite,
-                    orientationLock: _orientationLock,
+                    orientation: _orientation,
                     readingTheme: readingTheme,
                     onBack: () => Navigator.of(context).pop(),
+                    onToggleReflow: _toggleReflowMode,
+                    onOpenAppearance: () => ReaderAppearanceSheet.show(
+                      context,
+                      settingsController: widget.settingsController,
+                    ),
                     onOpenSearch: () {
                       if (_textSearcher == null) return;
+                      if (_reflowMode) {
+                        _toggleReflowMode();
+                      }
                       setState(() {
                         _showSearchBar = true;
                         _showControls = true;
@@ -467,7 +598,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     onOpenOutline: _openOutline,
                     onOpenThumbnails: _openThumbnails,
                     onToggleFavorite: _toggleFavorite,
-                    onCycleOrientation: _cycleOrientationLock,
+                    onSelectOrientation: _selectOrientation,
                   ),
                 ),
               if (_jumpHistory.isNotEmpty)
@@ -555,28 +686,34 @@ class _ReaderTopBar extends StatelessWidget {
   const _ReaderTopBar({
     required this.title,
     required this.isReady,
+    required this.reflowMode,
     required this.isFavorite,
-    required this.orientationLock,
+    required this.orientation,
     required this.readingTheme,
     required this.onBack,
+    required this.onToggleReflow,
+    required this.onOpenAppearance,
     required this.onOpenSearch,
     required this.onOpenOutline,
     required this.onOpenThumbnails,
     required this.onToggleFavorite,
-    required this.onCycleOrientation,
+    required this.onSelectOrientation,
   });
 
   final String title;
   final bool isReady;
+  final bool reflowMode;
   final bool isFavorite;
-  final _OrientationLock orientationLock;
+  final ReaderOrientation orientation;
   final ReadingTheme readingTheme;
   final VoidCallback onBack;
+  final VoidCallback onToggleReflow;
+  final VoidCallback onOpenAppearance;
   final VoidCallback onOpenSearch;
   final VoidCallback onOpenOutline;
   final VoidCallback onOpenThumbnails;
   final VoidCallback onToggleFavorite;
-  final VoidCallback onCycleOrientation;
+  final VoidCallback onSelectOrientation;
 
   @override
   Widget build(BuildContext context) {
@@ -609,6 +746,32 @@ class _ReaderTopBar extends StatelessWidget {
                 ),
               ),
               IconButton(
+                tooltip: reflowMode
+                    ? 'Voltar ao Modo Documento'
+                    : 'Modo Leitura (Reflow)',
+                onPressed: isReady ? onToggleReflow : null,
+                icon: Icon(
+                  reflowMode
+                      ? Icons.picture_as_pdf_outlined
+                      : Icons.article_outlined,
+                  color: fg,
+                ),
+              ),
+              if (reflowMode)
+                IconButton(
+                  tooltip: 'Aparência (Fonte e Layout)',
+                  onPressed: onOpenAppearance,
+                  icon: Text(
+                    'Aa',
+                    style: TextStyle(
+                      fontFamily: 'serif',
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: fg,
+                    ),
+                  ),
+                ),
+              IconButton(
                 tooltip: 'Buscar no livro',
                 onPressed: isReady ? onOpenSearch : null,
                 icon: Icon(Icons.search_rounded, color: fg),
@@ -629,7 +792,7 @@ class _ReaderTopBar extends StatelessWidget {
                 onSelected: (action) {
                   switch (action) {
                     case _ReaderMenuAction.orientation:
-                      onCycleOrientation();
+                      onSelectOrientation();
                     case _ReaderMenuAction.favorite:
                       onToggleFavorite();
                   }
@@ -639,9 +802,9 @@ class _ReaderTopBar extends StatelessWidget {
                     value: _ReaderMenuAction.orientation,
                     child: Row(
                       children: <Widget>[
-                        Icon(orientationLock.icon, size: 20),
+                        Icon(orientation.icon, size: 20),
                         const SizedBox(width: 10),
-                        Text(orientationLock.tooltip),
+                        Text('Orientação (${orientation.label})'),
                       ],
                     ),
                   ),
@@ -804,6 +967,158 @@ class _ReaderBottomBar extends StatelessWidget {
                 }).toList(growable: false),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PdfReflowBody extends StatelessWidget {
+  const _PdfReflowBody({
+    required this.scrollController,
+    required this.isLoading,
+    required this.paragraphs,
+    required this.currentPage,
+    required this.pageCount,
+    required this.readingTheme,
+    required this.typography,
+    required this.onTap,
+    required this.onPrevPage,
+    required this.onNextPage,
+    required this.onExitReflow,
+  });
+
+  final ScrollController scrollController;
+  final bool isLoading;
+  final List<String> paragraphs;
+  final int currentPage;
+  final int pageCount;
+  final ReadingTheme readingTheme;
+  final ReaderTypographySettings typography;
+  final VoidCallback onTap;
+  final VoidCallback? onPrevPage;
+  final VoidCallback? onNextPage;
+  final VoidCallback onExitReflow;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = readingTheme.readerPageBackground;
+    final fg = readingTheme.readerTextColor;
+
+    if (isLoading) {
+      return Container(
+        color: bg,
+        alignment: Alignment.center,
+        child: CircularProgressIndicator(color: fg),
+      );
+    }
+
+    if (paragraphs.isEmpty) {
+      return GestureDetector(
+        onTap: onTap,
+        child: Container(
+          color: bg,
+          padding: const EdgeInsets.all(28),
+          alignment: Alignment.center,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(Icons.image_search_rounded, size: 42, color: fg),
+                const SizedBox(height: 12),
+                Text(
+                  'Esta página não possui texto extraível',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'serif',
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Páginas apenas com imagem ou PDFs escaneados devem ser lidos no Modo Documento.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: fg.withValues(alpha: 0.78),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                FilledButton.tonal(
+                  onPressed: onExitReflow,
+                  child: const Text('Voltar ao Modo Documento'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final textStyle = typography.toBaseTextStyle(color: fg);
+    final textAlign =
+        typography.justified ? TextAlign.justify : TextAlign.start;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        color: bg,
+        child: SingleChildScrollView(
+          controller: scrollController,
+          padding: EdgeInsets.fromLTRB(
+            typography.horizontalPadding,
+            84,
+            typography.horizontalPadding,
+            156,
+          ),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  ...paragraphs.map(
+                    (paragraph) => Padding(
+                      padding: EdgeInsets.only(
+                        bottom: typography.paragraphSpacing,
+                      ),
+                      child: Text(
+                        paragraph,
+                        textAlign: textAlign,
+                        style: textStyle,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: <Widget>[
+                      OutlinedButton.icon(
+                        onPressed: onPrevPage,
+                        icon: const Icon(Icons.chevron_left_rounded),
+                        label: Text(
+                          currentPage > 1 ? 'Pág. ${currentPage - 1}' : 'Anterior',
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: onNextPage,
+                        icon: const Icon(Icons.chevron_right_rounded),
+                        label: Text(
+                          currentPage < pageCount
+                              ? 'Pág. ${currentPage + 1}'
+                              : 'Próxima',
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),

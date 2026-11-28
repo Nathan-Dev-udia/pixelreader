@@ -101,7 +101,8 @@ void _walkDirectory({
         results: results,
       );
     } else if (entity is File) {
-      if (!name.toLowerCase().endsWith('.pdf')) continue;
+      final lowerName = name.toLowerCase();
+      if (!lowerName.endsWith('.pdf') && !lowerName.endsWith('.epub')) continue;
       final path = entity.path;
       if (!seenPaths.add(path)) continue;
 

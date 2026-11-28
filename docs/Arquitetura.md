@@ -9,16 +9,18 @@ lib/
 ├── main.dart                          # Bootstrap do app e inicialização do motor PDF (pdfrx)
 ├── app.dart                           # MaterialApp, temas claro/escuro e tema dinâmico
 ├── models/
-│   └── book.dart                      # Modelo imutável de livro/documento e cálculo de progresso
+│   ├── book.dart                      # Modelo imutável de livro/documento, formato (PDF/EPUB) e progresso
+│   └── reader_typography.dart         # Configurações tipográficas do modo livro/reflow
 ├── core/
 │   ├── database/
 │   │   └── app_database.dart          # SQLite local (tabela books, índices e sync em batch)
 │   ├── services/
-│   │   ├── cover_service.dart         # Geração lazy de capas (pág. 1) com fila limitada e cache PNG
+│   │   ├── cover_service.dart         # Geração lazy de capas (PDF pág. 1 / capa EPUB) com fila e cache JPEG
+│   │   ├── epub_parser.dart           # Parser leve de EPUB em Isolate (capítulos, sumário e capa)
 │   │   ├── folder_picker_service.dart # Seleção de diretórios e conversão de URI SAF para caminho local
 │   │   ├── permission_service.dart    # Permissões de armazenamento Android
 │   │   ├── settings_service.dart      # Persistência de preferências via SharedPreferences
-│   │   └── storage_scanner.dart       # Varredura de pastas em Isolate separado (compute)
+│   │   └── storage_scanner.dart       # Varredura de pastas (.pdf e .epub) em Isolate separado (compute)
 │   └── theme/
 │       └── app_theme.dart             # Paleta estilo Kindle (papel/escuro) e ReadingTheme (Dia/Sépia/Noite/Console)
 ├── controllers/
@@ -34,10 +36,15 @@ lib/
     ├── folders/
     │   └── folders_screen.dart        # Seleção de pastas específicas e toggle "Ler todos os documentos"
     ├── reader/
-    │   ├── jump_history.dart          # Pilha de histórico de saltos entre páginas
-    │   ├── reader_screen.dart         # Leitor PDF tela cheia com temas, busca, sumário, miniaturas e slider
+    │   ├── epub_paginator.dart        # Paginação horizontal por tela para capítulos EPUB
+    │   ├── epub_reader_screen.dart    # Leitor paginado estilo Kindle para EPUB (deslize lateral, busca, Aa)
+    │   ├── jump_history.dart          # Pilha de histórico de saltos entre páginas/capítulos
+    │   ├── pdf_reflow_formatter.dart  # Formatador de texto extraído para Modo Leitura (Reflow) em PDF
+    │   ├── reader_screen.dart         # Leitor PDF (Modo Documento padrão + Modo Leitura Reflow opcional)
     │   └── widgets/
-    │       ├── reader_outline_sheet.dart     # Modal de sumário (PdfOutlineNode)
+    │       ├── reader_appearance_sheet.dart   # Painel Aa (7 fontes offline, espaçamento, margens, alinhamento)
+    │       ├── reader_orientation_sheet.dart  # Seletor de orientação (Livre, Retrato, Paisagem Esq/Dir)
+    │       ├── reader_outline_sheet.dart      # Modal de sumário (PdfOutlineNode)
     │       ├── reader_search_bar.dart        # Barra de busca e lista de ocorrências (PdfTextSearcher)
     │       └── reader_thumbnails_sheet.dart  # Grade de miniaturas de páginas (PdfPageView)
     └── settings/

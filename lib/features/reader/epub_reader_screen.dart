@@ -1,0 +1,1300 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../controllers/library_controller.dart';
+import '../../controllers/settings_controller.dart';
+import '../../core/services/cover_service.dart';
+import '../../core/services/epub_parser.dart';
+import '../../core/theme/app_theme.dart';
+import '../../models/book.dart';
+import '../../models/reader_typography.dart';
+import 'epub_paginator.dart';
+import 'jump_history.dart';
+import 'widgets/reader_appearance_sheet.dart';
+import 'widgets/reader_orientation_sheet.dart';
+
+enum _EpubMenuAction {
+  orientation,
+  favorite,
+}
+
+class _EpubSearchMatch {
+  const _EpubSearchMatch({
+    required this.chapterIndex,
+    required this.chapterTitle,
+    required this.snippet,
+  });
+
+  final int chapterIndex;
+  final String chapterTitle;
+  final String snippet;
+}
+
+/// Leitor paginado estilo Kindle para arquivos EPUB: deslize lateral entre páginas
+/// e capítulos, toque central para ocultar/exibir menus e painel Aa completo.
+class EpubReaderScreen extends StatefulWidget {
+  const EpubReaderScreen({
+    super.key,
+    required this.book,
+    required this.settingsController,
+    required this.libraryController,
+    this.initialBookData,
+  });
+
+  final Book book;
+  final SettingsController settingsController;
+  final LibraryController libraryController;
+  final EpubBookData? initialBookData;
+
+  @override
+  State<EpubReaderScreen> createState() => _EpubReaderScreenState();
+}
+
+class _EpubReaderScreenState extends State<EpubReaderScreen> {
+  final JumpHistory _jumpHistory = JumpHistory();
+  final TextEditingController _searchController = TextEditingController();
+
+  PageController? _pageController;
+  EpubBookData? _bookData;
+  String? _loadError;
+  bool _isLoading = true;
+  bool _isReady = false;
+  late int _currentChapter;
+  late int _chapterCount;
+  int _currentPageInChapter = 0;
+  bool _pendingOpenLastPage = false;
+  bool _isTransitioningChapter = false;
+  late bool _isFavorite;
+  bool _showControls = true;
+  bool _showSearchBar = false;
+  ReaderOrientation _orientation = ReaderOrientation.auto;
+  List<_EpubSearchMatch> _searchMatches = const <_EpubSearchMatch>[];
+  Timer? _saveDebounce;
+
+  // Cache de paginação do capítulo atual
+  int? _cachedChapterIndex;
+  double? _cachedWidth;
+  double? _cachedHeight;
+  TextScaler? _cachedTextScaler;
+  ReaderTypographySettings? _cachedTypography;
+  List<EpubPage> _cachedPages = const <EpubPage>[];
+
+  @override
+  void initState() {
+    super.initState();
+    CoverService.instance.pause();
+    _currentChapter = widget.book.currentPage < 1 ? 1 : widget.book.currentPage;
+    _chapterCount = widget.book.pageCount;
+    _isFavorite = widget.book.isFavorite;
+
+    if (widget.initialBookData != null) {
+      final parsed = widget.initialBookData!;
+      final total = parsed.chapters.length;
+      _bookData = parsed;
+      _chapterCount = total;
+      _currentChapter = total > 0 ? _currentChapter.clamp(1, total) : 1;
+      _isLoading = false;
+      _isReady = total > 0;
+    } else {
+      _loadBook();
+    }
+  }
+
+  @override
+  void dispose() {
+    _saveDebounce?.cancel();
+    _pageController?.dispose();
+    _searchController.dispose();
+    _persistProgressDeferred();
+    CoverService.instance.resume();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemChrome.setPreferredOrientations(const <DeviceOrientation>[]);
+    super.dispose();
+  }
+
+  Future<void> _loadBook() async {
+    try {
+      final parsed = await EpubParser.parseFile(widget.book.path);
+      if (!mounted) return;
+      final total = parsed.chapters.length;
+      setState(() {
+        _bookData = parsed;
+        _chapterCount = total;
+        _currentChapter = total > 0 ? _currentChapter.clamp(1, total) : 1;
+        _isLoading = false;
+        _isReady = total > 0;
+      });
+      if (total > 0) {
+        _persistProgress();
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadError = '$error';
+        _isLoading = false;
+      });
+    }
+  }
+
+  void _toggleControls() {
+    if (_showSearchBar) return;
+    setState(() {
+      _showControls = !_showControls;
+    });
+    SystemChrome.setEnabledSystemUIMode(
+      _showControls ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky,
+    );
+  }
+
+  void _scheduleSaveProgress() {
+    _saveDebounce?.cancel();
+    _saveDebounce = Timer(const Duration(milliseconds: 350), _persistProgress);
+  }
+
+  void _persistProgress() {
+    if (!_isReady) return;
+    widget.libraryController.updateReadingProgress(
+      path: widget.book.path,
+      currentPage: _currentChapter,
+      pageCount: _chapterCount,
+    );
+  }
+
+  void _persistProgressDeferred() {
+    if (!_isReady) return;
+    final controller = widget.libraryController;
+    final path = widget.book.path;
+    final current = _currentChapter;
+    final total = _chapterCount;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      controller.updateReadingProgress(
+        path: path,
+        currentPage: current,
+        pageCount: total,
+      );
+    });
+  }
+
+  void _goToChapter(
+    int chapterNumber, {
+    bool openAtLastPage = false,
+    bool recordHistory = false,
+  }) {
+    if (!_isReady || _chapterCount <= 0) return;
+    final target = chapterNumber.clamp(1, _chapterCount);
+    if (recordHistory) {
+      _jumpHistory.recordJump(fromPage: _currentChapter, toPage: target);
+    }
+    setState(() {
+      _currentChapter = target;
+      _currentPageInChapter = 0;
+      _pendingOpenLastPage = openAtLastPage;
+      _cachedChapterIndex = null;
+    });
+    _scheduleSaveProgress();
+  }
+
+  void _jumpBack() {
+    final previous = _jumpHistory.pop();
+    if (previous == null) return;
+    _goToChapter(previous, recordHistory: false);
+  }
+
+  void _goToPreviousPage({required bool hasPrevChapter}) {
+    if (_currentPageInChapter > 0) {
+      final targetViewIndex =
+          (_currentPageInChapter - 1) + (hasPrevChapter ? 1 : 0);
+      _pageController?.animateToPage(
+        targetViewIndex,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    } else if (_currentChapter > 1) {
+      _goToChapter(_currentChapter - 1, openAtLastPage: true);
+    }
+  }
+
+  void _goToNextPage({
+    required bool hasPrevChapter,
+    required bool hasNextChapter,
+    required int pageCount,
+  }) {
+    if (_currentPageInChapter < pageCount - 1) {
+      final targetViewIndex =
+          (_currentPageInChapter + 1) + (hasPrevChapter ? 1 : 0);
+      _pageController?.animateToPage(
+        targetViewIndex,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    } else if (_currentChapter < _chapterCount) {
+      _goToChapter(_currentChapter + 1);
+    }
+  }
+
+  List<EpubPage> _ensurePagesForViewport({
+    required EpubChapter chapter,
+    required double contentWidth,
+    required double contentHeight,
+    required ReaderTypographySettings typography,
+    required TextScaler textScaler,
+  }) {
+    final chapterChanged = _cachedChapterIndex != _currentChapter;
+    final layoutChanged = _cachedWidth != contentWidth ||
+        _cachedHeight != contentHeight ||
+        _cachedTextScaler != textScaler ||
+        !_sameTypography(_cachedTypography, typography);
+
+    if (!chapterChanged && !layoutChanged) {
+      return _cachedPages;
+    }
+
+    final previousPageCount = _cachedPages.length;
+    final previousPageIndex = _currentPageInChapter;
+
+    final pages = EpubPaginator.paginateChapter(
+      chapter,
+      maxWidth: contentWidth,
+      maxHeight: contentHeight,
+      typography: typography,
+      textScaler: textScaler,
+    );
+
+    int targetPage;
+    if (_pendingOpenLastPage) {
+      targetPage = math.max(0, pages.length - 1);
+      _pendingOpenLastPage = false;
+    } else if (chapterChanged) {
+      targetPage = 0;
+    } else if (previousPageCount > 1 && pages.length > 1) {
+      final ratio = previousPageIndex / (previousPageCount - 1);
+      targetPage = (ratio * (pages.length - 1)).round().clamp(0, pages.length - 1);
+    } else {
+      targetPage = 0;
+    }
+
+    _cachedChapterIndex = _currentChapter;
+    _cachedWidth = contentWidth;
+    _cachedHeight = contentHeight;
+    _cachedTextScaler = textScaler;
+    _cachedTypography = typography;
+    _cachedPages = pages;
+    _currentPageInChapter = targetPage;
+
+    final hasPrevChapter = _currentChapter > 1;
+    final targetViewIndex = targetPage + (hasPrevChapter ? 1 : 0);
+
+    if (_pageController == null) {
+      _pageController = PageController(initialPage: targetViewIndex);
+    } else if (_pageController!.hasClients) {
+      _isTransitioningChapter = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_pageController != null && _pageController!.hasClients) {
+          _pageController!.jumpToPage(targetViewIndex);
+        }
+        _isTransitioningChapter = false;
+      });
+    }
+
+    return pages;
+  }
+
+  bool _sameTypography(
+    ReaderTypographySettings? a,
+    ReaderTypographySettings b,
+  ) {
+    if (a == null) return false;
+    return a.fontFamily == b.fontFamily &&
+        a.fontSize == b.fontSize &&
+        a.lineHeight == b.lineHeight &&
+        a.paragraphSpacing == b.paragraphSpacing &&
+        a.horizontalPadding == b.horizontalPadding &&
+        a.justified == b.justified;
+  }
+
+  Future<void> _selectOrientation() async {
+    final selected = await ReaderOrientationSheet.show(
+      context,
+      current: _orientation,
+    );
+    if (selected == null || !mounted) return;
+    setState(() {
+      _orientation = selected;
+    });
+    await selected.apply();
+  }
+
+  void _toggleFavorite() {
+    setState(() {
+      _isFavorite = !_isFavorite;
+    });
+    widget.libraryController.toggleFavorite(
+      widget.book.copyWith(isFavorite: !_isFavorite),
+    );
+  }
+
+  Future<void> _openChaptersSheet() async {
+    final bookData = _bookData;
+    if (bookData == null || bookData.chapters.isEmpty) return;
+    final selectedChapter = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) {
+        final theme = Theme.of(context);
+        final colorScheme = theme.colorScheme;
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.62,
+          minChildSize: 0.35,
+          maxChildSize: 0.9,
+          builder: (context, scrollController) {
+            return Column(
+              children: <Widget>[
+                const SizedBox(height: 10),
+                Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: colorScheme.outline.withValues(alpha: 0.5),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+                  child: Row(
+                    children: <Widget>[
+                      Text('Sumário', style: theme.textTheme.titleLarge),
+                      const Spacer(),
+                      Text(
+                        '${bookData.chapters.length} capítulos',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: ListView.separated(
+                    controller: scrollController,
+                    itemCount: bookData.chapters.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      final chapter = bookData.chapters[index];
+                      final chapterNumber = index + 1;
+                      final isCurrent = chapterNumber == _currentChapter;
+                      return ListTile(
+                        selected: isCurrent,
+                        leading: Text(
+                          '$chapterNumber',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: isCurrent
+                                ? colorScheme.primary
+                                : colorScheme.onSurface.withValues(alpha: 0.6),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        title: Text(
+                          chapter.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'serif',
+                            fontWeight:
+                                isCurrent ? FontWeight.w700 : FontWeight.w500,
+                          ),
+                        ),
+                        onTap: () => Navigator.of(context).pop(chapterNumber),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (selectedChapter != null && mounted) {
+      _goToChapter(selectedChapter, recordHistory: true);
+    }
+  }
+
+  void _runSearch(String query) {
+    final trimmed = query.trim().toLowerCase();
+    final bookData = _bookData;
+    if (trimmed.isEmpty || bookData == null) {
+      setState(() {
+        _searchMatches = const <_EpubSearchMatch>[];
+      });
+      return;
+    }
+
+    final results = <_EpubSearchMatch>[];
+    for (var i = 0; i < bookData.chapters.length; i++) {
+      final chapter = bookData.chapters[i];
+      final full = chapter.plainText;
+      final lower = full.toLowerCase();
+      var start = 0;
+      while (true) {
+        final idx = lower.indexOf(trimmed, start);
+        if (idx == -1) break;
+        final s = (idx - 34).clamp(0, full.length);
+        final e = (idx + trimmed.length + 42).clamp(0, full.length);
+        final snippet = full
+            .substring(s, e)
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .trim();
+        results.add(
+          _EpubSearchMatch(
+            chapterIndex: i + 1,
+            chapterTitle: chapter.title,
+            snippet:
+                '${s > 0 ? '...' : ''}$snippet${e < full.length ? '...' : ''}',
+          ),
+        );
+        if (results.length >= 150) break;
+        start = idx + trimmed.length;
+      }
+      if (results.length >= 150) break;
+    }
+
+    setState(() {
+      _searchMatches = results;
+    });
+  }
+
+  Future<void> _openSearchMatchesSheet() async {
+    if (_searchMatches.isEmpty) return;
+    final selectedChapter = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) {
+        final theme = Theme.of(context);
+        final colorScheme = theme.colorScheme;
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.6,
+          minChildSize: 0.35,
+          maxChildSize: 0.9,
+          builder: (context, scrollController) {
+            return Column(
+              children: <Widget>[
+                const SizedBox(height: 10),
+                Container(
+                  width: 36,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: colorScheme.outline.withValues(alpha: 0.5),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+                  child: Row(
+                    children: <Widget>[
+                      Text('Ocorrências', style: theme.textTheme.titleLarge),
+                      const Spacer(),
+                      Text(
+                        '${_searchMatches.length} encontradas',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: ListView.separated(
+                    controller: scrollController,
+                    itemCount: _searchMatches.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      final match = _searchMatches[index];
+                      return ListTile(
+                        leading: Text(
+                          'Cap. ${match.chapterIndex}',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: colorScheme.primary,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        title: Text(
+                          match.snippet,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          match.chapterTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onTap: () =>
+                            Navigator.of(context).pop(match.chapterIndex),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (selectedChapter != null && mounted) {
+      _goToChapter(selectedChapter, recordHistory: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: widget.settingsController,
+      builder: (context, _) {
+        final readingTheme = widget.settingsController.readingTheme;
+        final typography = widget.settingsController.typography;
+        final pageBg = readingTheme.readerPageBackground;
+        final pageText = readingTheme.readerTextColor;
+        final progressPercent = _chapterCount > 1
+            ? (((_currentChapter - 1) / (_chapterCount - 1)) * 100)
+                .clamp(0, 100)
+                .round()
+            : (_isReady ? 100 : 0);
+
+        final chapter = (_bookData != null &&
+                _bookData!.chapters.isNotEmpty &&
+                _currentChapter >= 1 &&
+                _currentChapter <= _bookData!.chapters.length)
+            ? _bookData!.chapters[_currentChapter - 1]
+            : null;
+
+        return Scaffold(
+          backgroundColor: pageBg,
+          body: Stack(
+            children: <Widget>[
+              Positioned.fill(
+                child: _buildBody(
+                  chapter: chapter,
+                  pageBg: pageBg,
+                  pageText: pageText,
+                  typography: typography,
+                  progressPercent: progressPercent,
+                ),
+              ),
+              if (_showSearchBar)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: _EpubSearchBar(
+                    controller: _searchController,
+                    matchCount: _searchMatches.length,
+                    readingTheme: readingTheme,
+                    onChanged: _runSearch,
+                    onShowMatches: _openSearchMatchesSheet,
+                    onClose: () {
+                      _searchController.clear();
+                      setState(() {
+                        _showSearchBar = false;
+                        _searchMatches = const <_EpubSearchMatch>[];
+                      });
+                    },
+                  ),
+                )
+              else if (_showControls)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: _EpubTopBar(
+                    title: _bookData?.title ?? widget.book.title,
+                    isReady: _isReady,
+                    isFavorite: _isFavorite,
+                    orientation: _orientation,
+                    readingTheme: readingTheme,
+                    onBack: () => Navigator.of(context).pop(),
+                    onOpenSearch: () {
+                      setState(() {
+                        _showSearchBar = true;
+                        _showControls = true;
+                      });
+                    },
+                    onOpenChapters: _openChaptersSheet,
+                    onOpenAppearance: () => ReaderAppearanceSheet.show(
+                      context,
+                      settingsController: widget.settingsController,
+                    ),
+                    onToggleFavorite: _toggleFavorite,
+                    onSelectOrientation: _selectOrientation,
+                  ),
+                ),
+              if (_jumpHistory.isNotEmpty)
+                Positioned(
+                  left: 16,
+                  bottom: _showControls ? 118 : 42,
+                  child: Material(
+                    color: readingTheme.chromeBackground.withValues(alpha: 0.94),
+                    elevation: 4,
+                    borderRadius: BorderRadius.circular(24),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(24),
+                      onTap: _jumpBack,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(24),
+                          border: Border.all(
+                            color: readingTheme.chromeForeground
+                                .withValues(alpha: 0.2),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              Icons.undo_rounded,
+                              size: 17,
+                              color: readingTheme.chromeForeground,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Voltar cap. ${_jumpHistory.lastPage}',
+                              style: TextStyle(
+                                color: readingTheme.chromeForeground,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (_showControls)
+                Positioned(
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  child: _EpubBottomBar(
+                    currentChapter: _currentChapter,
+                    chapterCount: _chapterCount,
+                    progressPercent: progressPercent,
+                    readingTheme: readingTheme,
+                    onChapterChanged: _goToChapter,
+                    onPrevChapter: _currentChapter > 1
+                        ? () => _goToChapter(_currentChapter - 1)
+                        : null,
+                    onNextChapter: _currentChapter < _chapterCount
+                        ? () => _goToChapter(_currentChapter + 1)
+                        : null,
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildBody({
+    required EpubChapter? chapter,
+    required Color pageBg,
+    required Color pageText,
+    required ReaderTypographySettings typography,
+    required int progressPercent,
+  }) {
+    if (_isLoading) {
+      return Center(
+        child: CircularProgressIndicator(color: pageText),
+      );
+    }
+
+    if (_loadError != null || chapter == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(Icons.error_outline_rounded, size: 42, color: pageText),
+              const SizedBox(height: 12),
+              Text(
+                'Não foi possível abrir este EPUB',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: 'serif',
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  color: pageText,
+                ),
+              ),
+              if (_loadError != null) ...<Widget>[
+                const SizedBox(height: 8),
+                Text(
+                  _loadError!,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: pageText.withValues(alpha: 0.72),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              FilledButton.tonal(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Voltar'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final safePadding = MediaQuery.paddingOf(context);
+    final viewPadding = MediaQuery.viewPaddingOf(context);
+    final textScaler = MediaQuery.textScalerOf(context);
+    final topInset = math.max(safePadding.top, viewPadding.top) + 20.0;
+    final bottomInset = math.max(safePadding.bottom, viewPadding.bottom) + 42.0;
+    final textAlign =
+        typography.justified ? TextAlign.justify : TextAlign.start;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final contentWidth = math.min(
+          680.0,
+          math.max(120.0, constraints.maxWidth - typography.horizontalPadding * 2),
+        );
+        final contentHeight = math.max(
+          140.0,
+          constraints.maxHeight - topInset - bottomInset,
+        );
+
+        final pages = _ensurePagesForViewport(
+          chapter: chapter,
+          contentWidth: contentWidth,
+          contentHeight: contentHeight,
+          typography: typography,
+          textScaler: textScaler,
+        );
+
+        final hasPrevChapter = _currentChapter > 1;
+        final hasNextChapter = _currentChapter < _chapterCount;
+        final totalItems =
+            pages.length + (hasPrevChapter ? 1 : 0) + (hasNextChapter ? 1 : 0);
+
+        return Stack(
+          children: <Widget>[
+            PageView.builder(
+              controller: _pageController,
+              itemCount: totalItems,
+              onPageChanged: (viewIndex) {
+                if (_isTransitioningChapter) return;
+                if (hasPrevChapter && viewIndex == 0) {
+                  _goToChapter(_currentChapter - 1, openAtLastPage: true);
+                  return;
+                }
+                if (hasNextChapter && viewIndex == totalItems - 1) {
+                  _goToChapter(_currentChapter + 1);
+                  return;
+                }
+                final pageIndex = viewIndex - (hasPrevChapter ? 1 : 0);
+                if (pageIndex >= 0 &&
+                    pageIndex < pages.length &&
+                    pageIndex != _currentPageInChapter) {
+                  setState(() {
+                    _currentPageInChapter = pageIndex;
+                  });
+                }
+              },
+              itemBuilder: (context, viewIndex) {
+                if ((hasPrevChapter && viewIndex == 0) ||
+                    (hasNextChapter && viewIndex == totalItems - 1)) {
+                  return Container(
+                    color: pageBg,
+                    alignment: Alignment.center,
+                    child: Text(
+                      viewIndex == 0
+                          ? 'Capítulo anterior...'
+                          : 'Próximo capítulo...',
+                      style: TextStyle(
+                        fontFamily: 'serif',
+                        fontSize: 14,
+                        color: pageText.withValues(alpha: 0.55),
+                      ),
+                    ),
+                  );
+                }
+
+                final pageIndex = viewIndex - (hasPrevChapter ? 1 : 0);
+                final page = pages[pageIndex];
+
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: (details) {
+                    final dx = details.localPosition.dx;
+                    if (dx < constraints.maxWidth * 0.20) {
+                      _goToPreviousPage(hasPrevChapter: hasPrevChapter);
+                    } else if (dx > constraints.maxWidth * 0.80) {
+                      _goToNextPage(
+                        hasPrevChapter: hasPrevChapter,
+                        hasNextChapter: hasNextChapter,
+                        pageCount: pages.length,
+                      );
+                    } else {
+                      _toggleControls();
+                    }
+                  },
+                  child: Container(
+                    color: pageBg,
+                    padding: EdgeInsets.fromLTRB(
+                      typography.horizontalPadding,
+                      topInset,
+                      typography.horizontalPadding,
+                      bottomInset,
+                    ),
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: SizedBox(
+                        width: contentWidth,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            for (var i = 0; i < page.blocks.length; i++)
+                              _buildBlock(
+                                block: page.blocks[i],
+                                isFirstOnPage: i == 0,
+                                isLastOnPage: i == page.blocks.length - 1,
+                                textColor: pageText,
+                                typography: typography,
+                                textAlign: textAlign,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+            if (!_showControls)
+              Positioned(
+                left: typography.horizontalPadding,
+                right: typography.horizontalPadding,
+                bottom: math.max(safePadding.bottom, viewPadding.bottom) + 12,
+                child: IgnorePointer(
+                  child: Row(
+                    children: <Widget>[
+                      Text(
+                        'Cap. $_currentChapter/$_chapterCount • Pág. ${_currentPageInChapter + 1}/${pages.length}',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: pageText.withValues(alpha: 0.52),
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        '$progressPercent%',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: pageText.withValues(alpha: 0.52),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildBlock({
+    required EpubBlock block,
+    required bool isFirstOnPage,
+    required bool isLastOnPage,
+    required Color textColor,
+    required ReaderTypographySettings typography,
+    required TextAlign textAlign,
+  }) {
+    final baseStyle = typography.toBaseTextStyle(color: textColor);
+
+    if (block.type == EpubBlockType.heading1 ||
+        block.type == EpubBlockType.heading2) {
+      final isH1 = block.type == EpubBlockType.heading1;
+      final topPad = isFirstOnPage ? 0.0 : (isH1 ? 18.0 : 12.0);
+      return Padding(
+        padding: EdgeInsets.only(
+          top: topPad,
+          bottom: isLastOnPage ? 0.0 : typography.paragraphSpacing + 4,
+        ),
+        child: Text(
+          block.plainText,
+          textAlign: TextAlign.center,
+          style: baseStyle.copyWith(
+            fontSize: typography.fontSize + (isH1 ? 6 : 3),
+            fontWeight: FontWeight.w600,
+            height: 1.3,
+          ),
+        ),
+      );
+    }
+
+    final spans = block.runs
+        .map(
+          (run) => TextSpan(
+            text: run.text,
+            style: TextStyle(
+              fontWeight: run.bold ? FontWeight.w700 : null,
+              fontStyle: run.italic ? FontStyle.italic : null,
+            ),
+          ),
+        )
+        .toList(growable: false);
+
+    final bottomPad = isLastOnPage ? 0.0 : typography.paragraphSpacing;
+
+    if (block.type == EpubBlockType.quote) {
+      return Padding(
+        padding: EdgeInsets.only(
+          left: 14,
+          bottom: bottomPad,
+        ),
+        child: Container(
+          padding: const EdgeInsets.only(left: 12),
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(
+                color: textColor.withValues(alpha: 0.3),
+                width: 2.5,
+              ),
+            ),
+          ),
+          child: Text.rich(
+            TextSpan(style: baseStyle, children: spans),
+            textAlign: textAlign,
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomPad),
+      child: Text.rich(
+        TextSpan(style: baseStyle, children: spans),
+        textAlign: textAlign,
+      ),
+    );
+  }
+}
+
+class _EpubTopBar extends StatelessWidget {
+  const _EpubTopBar({
+    required this.title,
+    required this.isReady,
+    required this.isFavorite,
+    required this.orientation,
+    required this.readingTheme,
+    required this.onBack,
+    required this.onOpenSearch,
+    required this.onOpenChapters,
+    required this.onOpenAppearance,
+    required this.onToggleFavorite,
+    required this.onSelectOrientation,
+  });
+
+  final String title;
+  final bool isReady;
+  final bool isFavorite;
+  final ReaderOrientation orientation;
+  final ReadingTheme readingTheme;
+  final VoidCallback onBack;
+  final VoidCallback onOpenSearch;
+  final VoidCallback onOpenChapters;
+  final VoidCallback onOpenAppearance;
+  final VoidCallback onToggleFavorite;
+  final VoidCallback onSelectOrientation;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = readingTheme.chromeForeground;
+    return Material(
+      color: readingTheme.chromeBackground.withValues(alpha: 0.95),
+      elevation: 2,
+      child: SafeArea(
+        bottom: false,
+        child: SizedBox(
+          height: 56,
+          child: Row(
+            children: <Widget>[
+              IconButton(
+                tooltip: 'Voltar para biblioteca',
+                onPressed: onBack,
+                icon: Icon(Icons.arrow_back_rounded, color: fg),
+              ),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'serif',
+                    fontSize: 17,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Aparência (Fonte e Layout)',
+                onPressed: onOpenAppearance,
+                icon: Text(
+                  'Aa',
+                  style: TextStyle(
+                    fontFamily: 'serif',
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: fg,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Buscar no livro',
+                onPressed: isReady ? onOpenSearch : null,
+                icon: Icon(Icons.search_rounded, color: fg),
+              ),
+              IconButton(
+                tooltip: 'Sumário',
+                onPressed: isReady ? onOpenChapters : null,
+                icon: Icon(Icons.toc_rounded, color: fg),
+              ),
+              PopupMenuButton<_EpubMenuAction>(
+                tooltip: 'Mais opções',
+                icon: Icon(Icons.more_vert_rounded, color: fg),
+                onSelected: (action) {
+                  switch (action) {
+                    case _EpubMenuAction.orientation:
+                      onSelectOrientation();
+                    case _EpubMenuAction.favorite:
+                      onToggleFavorite();
+                  }
+                },
+                itemBuilder: (context) => <PopupMenuEntry<_EpubMenuAction>>[
+                  PopupMenuItem<_EpubMenuAction>(
+                    value: _EpubMenuAction.orientation,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(orientation.icon, size: 20),
+                        const SizedBox(width: 10),
+                        Text('Orientação (${orientation.label})'),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem<_EpubMenuAction>(
+                    value: _EpubMenuAction.favorite,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          isFavorite
+                              ? Icons.bookmark_rounded
+                              : Icons.bookmark_border_rounded,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 10),
+                        Text(isFavorite ? 'Remover favorito' : 'Favoritar'),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EpubSearchBar extends StatelessWidget {
+  const _EpubSearchBar({
+    required this.controller,
+    required this.matchCount,
+    required this.readingTheme,
+    required this.onChanged,
+    required this.onShowMatches,
+    required this.onClose,
+  });
+
+  final TextEditingController controller;
+  final int matchCount;
+  final ReadingTheme readingTheme;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onShowMatches;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = readingTheme.chromeForeground;
+    return Material(
+      color: readingTheme.chromeBackground.withValues(alpha: 0.97),
+      elevation: 3,
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+          child: Row(
+            children: <Widget>[
+              IconButton(
+                tooltip: 'Fechar busca',
+                onPressed: onClose,
+                icon: Icon(Icons.close_rounded, color: fg),
+              ),
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  autofocus: true,
+                  onChanged: onChanged,
+                  style: TextStyle(color: fg, fontSize: 15),
+                  decoration: InputDecoration(
+                    hintText: 'Buscar no livro...',
+                    hintStyle: TextStyle(color: fg.withValues(alpha: 0.55)),
+                    border: InputBorder.none,
+                    isDense: true,
+                  ),
+                ),
+              ),
+              if (controller.text.trim().isNotEmpty)
+                TextButton(
+                  onPressed: matchCount > 0 ? onShowMatches : null,
+                  child: Text(
+                    '$matchCount',
+                    style: TextStyle(
+                      color: fg,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EpubBottomBar extends StatelessWidget {
+  const _EpubBottomBar({
+    required this.currentChapter,
+    required this.chapterCount,
+    required this.progressPercent,
+    required this.readingTheme,
+    required this.onChapterChanged,
+    required this.onPrevChapter,
+    required this.onNextChapter,
+  });
+
+  final int currentChapter;
+  final int chapterCount;
+  final int progressPercent;
+  final ReadingTheme readingTheme;
+  final ValueChanged<int> onChapterChanged;
+  final VoidCallback? onPrevChapter;
+  final VoidCallback? onNextChapter;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = readingTheme.chromeForeground;
+    final hasMultiple = chapterCount > 1;
+    final sliderValue =
+        hasMultiple ? currentChapter.clamp(1, chapterCount).toDouble() : 1.0;
+
+    return Material(
+      color: readingTheme.chromeBackground.withValues(alpha: 0.95),
+      elevation: 4,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Text(
+                    chapterCount > 0
+                        ? 'Capítulo $currentChapter de $chapterCount'
+                        : 'Carregando...',
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (chapterCount > 0)
+                    Text(
+                      '$progressPercent%',
+                      style: TextStyle(
+                        color: fg.withValues(alpha: 0.78),
+                        fontSize: 13,
+                      ),
+                    ),
+                ],
+              ),
+              Row(
+                children: <Widget>[
+                  IconButton(
+                    tooltip: 'Capítulo anterior',
+                    onPressed: onPrevChapter,
+                    icon: Icon(
+                      Icons.chevron_left_rounded,
+                      color: onPrevChapter != null
+                          ? fg
+                          : fg.withValues(alpha: 0.3),
+                    ),
+                  ),
+                  Expanded(
+                    child: Slider(
+                      value: sliderValue,
+                      min: 1,
+                      max: hasMultiple ? chapterCount.toDouble() : 1,
+                      divisions: hasMultiple && chapterCount <= 50
+                          ? chapterCount - 1
+                          : null,
+                      onChanged: hasMultiple
+                          ? (value) => onChapterChanged(value.round())
+                          : null,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Próximo capítulo',
+                    onPressed: onNextChapter,
+                    icon: Icon(
+                      Icons.chevron_right_rounded,
+                      color: onNextChapter != null
+                          ? fg
+                          : fg.withValues(alpha: 0.3),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

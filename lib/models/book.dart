@@ -1,4 +1,10 @@
-/// Representa um livro/documento PDF indexado na biblioteca local.
+/// Formatos de livro/documento suportados na biblioteca.
+enum BookFormat {
+  pdf,
+  epub,
+}
+
+/// Representa um livro/documento indexado na biblioteca local.
 class Book {
   const Book({
     this.id,
@@ -25,6 +31,16 @@ class Book {
   final int? lastReadAt;
   final String? coverPath;
   final bool isFavorite;
+
+  /// Formato detectado pela extensão do arquivo.
+  BookFormat get format {
+    return path.toLowerCase().endsWith('.epub')
+        ? BookFormat.epub
+        : BookFormat.pdf;
+  }
+
+  /// Rótulo curto do formato para exibição na interface.
+  String get formatLabel => format == BookFormat.epub ? 'EPUB' : 'PDF';
 
   /// Retorna o progresso de leitura entre 0.0 e 1.0.
   double get progress {

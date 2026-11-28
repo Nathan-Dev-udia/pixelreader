@@ -189,7 +189,7 @@ class FoldersScreen extends StatelessWidget {
                   },
                   title: const Text('Ler todos os documentos'),
                   subtitle: const Text(
-                    'Busca PDFs em todo o armazenamento interno (pode ficar mais lento se houver muitos arquivos).',
+                    'Busca PDFs e EPUBs em todo o armazenamento interno (pode ficar mais lento se houver muitos arquivos).',
                   ),
                   secondary: const Icon(Icons.storage_rounded),
                 ),
@@ -205,7 +205,7 @@ class FoldersScreen extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    '${libraryController.allBooks.length} PDF(s)',
+                    '${libraryController.allBooks.length} documento(s)',
                     style: theme.textTheme.bodySmall,
                   ),
                 ],

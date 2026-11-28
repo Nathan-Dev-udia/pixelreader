@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../models/reader_typography.dart';
 import '../theme/app_theme.dart';
 
 /// Persistência leve de preferências do usuário com SharedPreferences.
@@ -12,6 +13,12 @@ class SettingsService {
   static const _keyAppThemeMode = 'app_theme_mode';
   static const _keyReadingTheme = 'reading_theme';
   static const _keyLibraryViewMode = 'library_view_mode';
+  static const _keyReaderFontFamily = 'reader_font_family';
+  static const _keyReaderFontSize = 'reader_font_size';
+  static const _keyReaderLineHeight = 'reader_line_height';
+  static const _keyReaderParagraphSpacing = 'reader_paragraph_spacing';
+  static const _keyReaderHorizontalPadding = 'reader_horizontal_padding';
+  static const _keyReaderJustified = 'reader_justified';
 
   final SharedPreferences _prefs;
 
@@ -21,7 +28,9 @@ class SettingsService {
   }
 
   List<String> getWatchedFolders() {
-    return List<String>.from(_prefs.getStringList(_keyWatchedFolders) ?? const <String>[]);
+    return List<String>.from(
+      _prefs.getStringList(_keyWatchedFolders) ?? const <String>[],
+    );
   }
 
   Future<void> setWatchedFolders(List<String> folders) {
@@ -67,5 +76,38 @@ class SettingsService {
 
   Future<void> setLibraryViewMode(LibraryViewMode mode) {
     return _prefs.setString(_keyLibraryViewMode, mode.storageKey);
+  }
+
+  ReaderTypographySettings getReaderTypography() {
+    const defaults = ReaderTypographySettings.defaults;
+    return ReaderTypographySettings(
+      fontFamily: ReaderFontFamily.fromKey(
+        _prefs.getString(_keyReaderFontFamily),
+      ),
+      fontSize: (_prefs.getDouble(_keyReaderFontSize) ?? defaults.fontSize)
+          .clamp(14.0, 28.0),
+      lineHeight: (_prefs.getDouble(_keyReaderLineHeight) ?? defaults.lineHeight)
+          .clamp(1.2, 2.2),
+      paragraphSpacing:
+          (_prefs.getDouble(_keyReaderParagraphSpacing) ??
+                  defaults.paragraphSpacing)
+              .clamp(6.0, 28.0),
+      horizontalPadding:
+          (_prefs.getDouble(_keyReaderHorizontalPadding) ??
+                  defaults.horizontalPadding)
+              .clamp(12.0, 44.0),
+      justified: _prefs.getBool(_keyReaderJustified) ?? defaults.justified,
+    );
+  }
+
+  Future<void> setReaderTypography(ReaderTypographySettings value) async {
+    await Future.wait(<Future<void>>[
+      _prefs.setString(_keyReaderFontFamily, value.fontFamily.storageKey),
+      _prefs.setDouble(_keyReaderFontSize, value.fontSize),
+      _prefs.setDouble(_keyReaderLineHeight, value.lineHeight),
+      _prefs.setDouble(_keyReaderParagraphSpacing, value.paragraphSpacing),
+      _prefs.setDouble(_keyReaderHorizontalPadding, value.horizontalPadding),
+      _prefs.setBool(_keyReaderJustified, value.justified),
+    ]);
   }
 }

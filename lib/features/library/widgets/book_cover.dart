@@ -113,18 +113,28 @@ class _BookCoverState extends State<BookCover> {
                 fit: BoxFit.cover,
                 cacheWidth: 240,
                 errorBuilder: (context, error, stackTrace) =>
-                    _PlaceholderCover(title: widget.book.title),
+                    _PlaceholderCover(
+                      title: widget.book.title,
+                      formatLabel: widget.book.formatLabel,
+                    ),
               )
-            : _PlaceholderCover(title: widget.book.title),
+            : _PlaceholderCover(
+                title: widget.book.title,
+                formatLabel: widget.book.formatLabel,
+              ),
       ),
     );
   }
 }
 
 class _PlaceholderCover extends StatelessWidget {
-  const _PlaceholderCover({required this.title});
+  const _PlaceholderCover({
+    required this.title,
+    required this.formatLabel,
+  });
 
   final String title;
+  final String formatLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -154,7 +164,7 @@ class _PlaceholderCover extends StatelessWidget {
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(
-                      'PDF',
+                      formatLabel,
                       style: TextStyle(
                         fontSize: 9,
                         fontWeight: FontWeight.w700,
