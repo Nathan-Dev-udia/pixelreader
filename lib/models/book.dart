@@ -1,0 +1,122 @@
+/// Representa um livro/documento PDF indexado na biblioteca local.
+class Book {
+  const Book({
+    this.id,
+    required this.path,
+    required this.title,
+    required this.folderPath,
+    required this.fileSize,
+    required this.modifiedAt,
+    this.pageCount = 0,
+    this.currentPage = 1,
+    this.lastReadAt,
+    this.coverPath,
+    this.isFavorite = false,
+  });
+
+  final int? id;
+  final String path;
+  final String title;
+  final String folderPath;
+  final int fileSize;
+  final int modifiedAt;
+  final int pageCount;
+  final int currentPage;
+  final int? lastReadAt;
+  final String? coverPath;
+  final bool isFavorite;
+
+  /// Retorna o progresso de leitura entre 0.0 e 1.0.
+  double get progress {
+    if (pageCount <= 0) return 0.0;
+    if (pageCount == 1) return lastReadAt != null ? 1.0 : 0.0;
+    final clamped = currentPage.clamp(1, pageCount);
+    return ((clamped - 1) / (pageCount - 1)).clamp(0.0, 1.0);
+  }
+
+  /// Porcentagem inteira de leitura (0 a 100).
+  int get progressPercent => (progress * 100).round();
+
+  /// Indica se o usuário já abriu este documento ao menos uma vez.
+  bool get hasStarted => lastReadAt != null;
+
+  /// Nome curto da pasta pai para exibição na UI.
+  String get folderName {
+    final normalized = folderPath.replaceAll('\\', '/');
+    final parts = normalized.split('/').where((part) => part.isNotEmpty).toList();
+    return parts.isEmpty ? folderPath : parts.last;
+  }
+
+  /// Tamanho formatado de forma legível (B, KB, MB, GB).
+  String get formattedSize {
+    if (fileSize < 1024) return '$fileSize B';
+    final kb = fileSize / 1024;
+    if (kb < 1024) return '${kb.toStringAsFixed(0)} KB';
+    final mb = kb / 1024;
+    if (mb < 1024) return '${mb.toStringAsFixed(1)} MB';
+    final gb = mb / 1024;
+    return '${gb.toStringAsFixed(2)} GB';
+  }
+
+  Book copyWith({
+    int? id,
+    String? path,
+    String? title,
+    String? folderPath,
+    int? fileSize,
+    int? modifiedAt,
+    int? pageCount,
+    int? currentPage,
+    int? lastReadAt,
+    bool clearLastReadAt = false,
+    String? coverPath,
+    bool clearCoverPath = false,
+    bool? isFavorite,
+  }) {
+    return Book(
+      id: id ?? this.id,
+      path: path ?? this.path,
+      title: title ?? this.title,
+      folderPath: folderPath ?? this.folderPath,
+      fileSize: fileSize ?? this.fileSize,
+      modifiedAt: modifiedAt ?? this.modifiedAt,
+      pageCount: pageCount ?? this.pageCount,
+      currentPage: currentPage ?? this.currentPage,
+      lastReadAt: clearLastReadAt ? null : (lastReadAt ?? this.lastReadAt),
+      coverPath: clearCoverPath ? null : (coverPath ?? this.coverPath),
+      isFavorite: isFavorite ?? this.isFavorite,
+    );
+  }
+
+  Map<String, Object?> toMap() {
+    return <String, Object?>{
+      if (id != null) 'id': id,
+      'path': path,
+      'title': title,
+      'folder_path': folderPath,
+      'file_size': fileSize,
+      'modified_at': modifiedAt,
+      'page_count': pageCount,
+      'current_page': currentPage,
+      'last_read_at': lastReadAt,
+      'cover_path': coverPath,
+      'is_favorite': isFavorite ? 1 : 0,
+    };
+  }
+
+  factory Book.fromMap(Map<String, Object?> map) {
+    return Book(
+      id: map['id'] as int?,
+      path: map['path'] as String,
+      title: map['title'] as String,
+      folderPath: map['folder_path'] as String,
+      fileSize: (map['file_size'] as num).toInt(),
+      modifiedAt: (map['modified_at'] as num).toInt(),
+      pageCount: (map['page_count'] as num?)?.toInt() ?? 0,
+      currentPage: (map['current_page'] as num?)?.toInt() ?? 1,
+      lastReadAt: (map['last_read_at'] as num?)?.toInt(),
+      coverPath: map['cover_path'] as String?,
+      isFavorite: ((map['is_favorite'] as num?)?.toInt() ?? 0) == 1,
+    );
+  }
+}

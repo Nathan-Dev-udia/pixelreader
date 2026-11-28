@@ -1,0 +1,86 @@
+import 'package:flutter/material.dart';
+
+import '../core/services/settings_service.dart';
+import '../core/theme/app_theme.dart';
+
+/// Gerencia preferências persistidas e notifica a UI quando alteradas.
+class SettingsController extends ChangeNotifier {
+  SettingsController(this._service)
+      : _watchedFolders = _service.getWatchedFolders(),
+        _scanAllStorage = _service.getScanAllStorage(),
+        _appThemeMode = _service.getAppThemeMode(),
+        _readingTheme = _service.getReadingTheme(),
+        _libraryViewMode = _service.getLibraryViewMode();
+
+  final SettingsService _service;
+
+  List<String> _watchedFolders;
+  bool _scanAllStorage;
+  ThemeMode _appThemeMode;
+  ReadingTheme _readingTheme;
+  LibraryViewMode _libraryViewMode;
+
+  List<String> get watchedFolders => List<String>.unmodifiable(_watchedFolders);
+  bool get scanAllStorage => _scanAllStorage;
+  ThemeMode get appThemeMode => _appThemeMode;
+  ReadingTheme get readingTheme => _readingTheme;
+  LibraryViewMode get libraryViewMode => _libraryViewMode;
+
+  bool get hasSourcesConfigured => _scanAllStorage || _watchedFolders.isNotEmpty;
+
+  Future<bool> addWatchedFolder(String folderPath) async {
+    final normalized = _normalizePath(folderPath);
+    if (normalized.isEmpty || _watchedFolders.contains(normalized)) {
+      return false;
+    }
+    _watchedFolders = <String>[..._watchedFolders, normalized];
+    await _service.setWatchedFolders(_watchedFolders);
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> removeWatchedFolder(String folderPath) async {
+    final normalized = _normalizePath(folderPath);
+    _watchedFolders = _watchedFolders
+        .where((folder) => folder != normalized)
+        .toList(growable: false);
+    await _service.setWatchedFolders(_watchedFolders);
+    notifyListeners();
+  }
+
+  Future<void> setScanAllStorage(bool value) async {
+    if (_scanAllStorage == value) return;
+    _scanAllStorage = value;
+    await _service.setScanAllStorage(value);
+    notifyListeners();
+  }
+
+  Future<void> setAppThemeMode(ThemeMode mode) async {
+    if (_appThemeMode == mode) return;
+    _appThemeMode = mode;
+    await _service.setAppThemeMode(mode);
+    notifyListeners();
+  }
+
+  Future<void> setReadingTheme(ReadingTheme theme) async {
+    if (_readingTheme == theme) return;
+    _readingTheme = theme;
+    await _service.setReadingTheme(theme);
+    notifyListeners();
+  }
+
+  Future<void> setLibraryViewMode(LibraryViewMode mode) async {
+    if (_libraryViewMode == mode) return;
+    _libraryViewMode = mode;
+    await _service.setLibraryViewMode(mode);
+    notifyListeners();
+  }
+
+  String _normalizePath(String path) {
+    var normalized = path.trim();
+    while (normalized.length > 1 && normalized.endsWith('/')) {
+      normalized = normalized.substring(0, normalized.length - 1);
+    }
+    return normalized;
+  }
+}

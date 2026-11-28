@@ -1,0 +1,242 @@
+import 'package:flutter/material.dart';
+
+/// Modos de visualização disponíveis para a biblioteca.
+enum LibraryViewMode {
+  grid('grid', 'Grade'),
+  compactList('compactList', 'Resumida'),
+  detailedList('detailedList', 'Completa');
+
+  const LibraryViewMode(this.storageKey, this.label);
+
+  final String storageKey;
+  final String label;
+
+  static LibraryViewMode fromKey(String? key) {
+    return LibraryViewMode.values.firstWhere(
+      (mode) => mode.storageKey == key,
+      orElse: () => LibraryViewMode.grid,
+    );
+  }
+}
+
+/// Temas de leitura aplicados ao leitor de PDF.
+enum ReadingTheme {
+  day(
+    storageKey: 'day',
+    label: 'Dia',
+    viewerBackground: Color(0xFFF6F3EB),
+    chromeBackground: Color(0xFFF6F3EB),
+    chromeForeground: Color(0xFF1E1D1A),
+    swatchColor: Color(0xFFFBF9F3),
+  ),
+  sepia(
+    storageKey: 'sepia',
+    label: 'Sépia',
+    viewerBackground: Color(0xFFEADBC0),
+    chromeBackground: Color(0xFFEDE1CA),
+    chromeForeground: Color(0xFF3E3022),
+    swatchColor: Color(0xFFF3E7CF),
+  ),
+  night(
+    storageKey: 'night',
+    label: 'Noite',
+    viewerBackground: Color(0xFF1A1B1D),
+    chromeBackground: Color(0xFF232427),
+    chromeForeground: Color(0xFFD2D0CA),
+    swatchColor: Color(0xFF28292D),
+  ),
+  console(
+    storageKey: 'console',
+    label: 'Console',
+    viewerBackground: Color(0xFF0C120D),
+    chromeBackground: Color(0xFF111A13),
+    chromeForeground: Color(0xFFB7E1B9),
+    swatchColor: Color(0xFF132216),
+  );
+
+  const ReadingTheme({
+    required this.storageKey,
+    required this.label,
+    required this.viewerBackground,
+    required this.chromeBackground,
+    required this.chromeForeground,
+    required this.swatchColor,
+  });
+
+  final String storageKey;
+  final String label;
+  final Color viewerBackground;
+  final Color chromeBackground;
+  final Color chromeForeground;
+  final Color swatchColor;
+
+  /// Filtro de cor aplicado sobre as páginas do PDF para conforto visual.
+  ColorFilter? get pageColorFilter {
+    switch (this) {
+      case ReadingTheme.day:
+        return null;
+      case ReadingTheme.sepia:
+        return const ColorFilter.matrix(<double>[
+          0.96, 0, 0, 0, 0,
+          0, 0.91, 0, 0, 0,
+          0, 0, 0.80, 0, 0,
+          0, 0, 0, 1, 0,
+        ]);
+      case ReadingTheme.night:
+        return const ColorFilter.matrix(<double>[
+          -0.67, 0, 0, 0, 202,
+          0, -0.66, 0, 0, 200,
+          0, 0, -0.63, 0, 194,
+          0, 0, 0, 1, 0,
+        ]);
+      case ReadingTheme.console:
+        return const ColorFilter.matrix(<double>[
+          -0.68, 0, 0, 0, 185,
+          0, -0.81, 0, 0, 228,
+          0, 0, -0.68, 0, 185,
+          0, 0, 0, 1, 0,
+        ]);
+    }
+  }
+
+  static ReadingTheme fromKey(String? key) {
+    return ReadingTheme.values.firstWhere(
+      (theme) => theme.storageKey == key,
+      orElse: () => ReadingTheme.day,
+    );
+  }
+}
+
+/// Tema global do PixelReader com estética limpa e acolhedora estilo Kindle.
+abstract final class AppTheme {
+  static const Color _paperBg = Color(0xFFF6F3EB);
+  static const Color _paperSurface = Color(0xFFECE7DC);
+  static const Color _paperCard = Color(0xFFFBF9F4);
+  static const Color _paperText = Color(0xFF1E1D1A);
+  static const Color _paperMuted = Color(0xFF6B655C);
+  static const Color _paperAccent = Color(0xFF3A5A40);
+  static const Color _paperOutline = Color(0xFFD8D1C3);
+
+  static const Color _darkBg = Color(0xFF1A1B1D);
+  static const Color _darkSurface = Color(0xFF222326);
+  static const Color _darkCard = Color(0xFF27282C);
+  static const Color _darkText = Color(0xFFDCDAD4);
+  static const Color _darkMuted = Color(0xFFA39E93);
+  static const Color _darkAccent = Color(0xFF84A98C);
+  static const Color _darkOutline = Color(0xFF32312D);
+
+  static ThemeData light() {
+    final colorScheme = const ColorScheme.light(
+      primary: _paperAccent,
+      onPrimary: Colors.white,
+      secondary: Color(0xFF6B5B45),
+      onSecondary: Colors.white,
+      surface: _paperBg,
+      onSurface: _paperText,
+      surfaceContainerLowest: _paperCard,
+      surfaceContainerLow: Color(0xFFF2EEE4),
+      surfaceContainer: _paperSurface,
+      surfaceContainerHigh: Color(0xFFE5DFD1),
+      outline: _paperOutline,
+      outlineVariant: Color(0xFFE4DEC9),
+    );
+
+    return _buildTheme(
+      colorScheme: colorScheme,
+      scaffoldBg: _paperBg,
+      cardBg: _paperCard,
+      mutedText: _paperMuted,
+      dividerColor: _paperOutline,
+    );
+  }
+
+  static ThemeData dark() {
+    final colorScheme = const ColorScheme.dark(
+      primary: _darkAccent,
+      onPrimary: Color(0xFF102015),
+      secondary: Color(0xFFB5A184),
+      onSecondary: Color(0xFF1D1812),
+      surface: _darkBg,
+      onSurface: _darkText,
+      surfaceContainerLowest: Color(0xFF191917),
+      surfaceContainerLow: _darkSurface,
+      surfaceContainer: _darkCard,
+      surfaceContainerHigh: Color(0xFF2C2C28),
+      outline: _darkOutline,
+      outlineVariant: Color(0xFF292825),
+    );
+
+    return _buildTheme(
+      colorScheme: colorScheme,
+      scaffoldBg: _darkBg,
+      cardBg: _darkCard,
+      mutedText: _darkMuted,
+      dividerColor: _darkOutline,
+    );
+  }
+
+  static ThemeData _buildTheme({
+    required ColorScheme colorScheme,
+    required Color scaffoldBg,
+    required Color cardBg,
+    required Color mutedText,
+    required Color dividerColor,
+  }) {
+    final base = ThemeData(
+      useMaterial3: true,
+      colorScheme: colorScheme,
+      scaffoldBackgroundColor: scaffoldBg,
+    );
+
+    return base.copyWith(
+      appBarTheme: AppBarTheme(
+        backgroundColor: scaffoldBg,
+        foregroundColor: colorScheme.onSurface,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        centerTitle: false,
+        titleTextStyle: TextStyle(
+          fontFamily: 'serif',
+          fontSize: 22,
+          fontWeight: FontWeight.w600,
+          color: colorScheme.onSurface,
+          letterSpacing: -0.2,
+        ),
+      ),
+      cardTheme: CardThemeData(
+        color: cardBg,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: dividerColor.withValues(alpha: 0.7)),
+        ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: cardBg,
+        indicatorColor: colorScheme.primary.withValues(alpha: 0.16),
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        height: 68,
+      ),
+      dividerTheme: DividerThemeData(
+        color: dividerColor.withValues(alpha: 0.7),
+        thickness: 1,
+      ),
+      textTheme: base.textTheme.copyWith(
+        headlineSmall: TextStyle(
+          fontFamily: 'serif',
+          fontWeight: FontWeight.w600,
+          color: colorScheme.onSurface,
+        ),
+        titleLarge: TextStyle(
+          fontFamily: 'serif',
+          fontWeight: FontWeight.w600,
+          color: colorScheme.onSurface,
+        ),
+        bodySmall: TextStyle(
+          color: mutedText,
+        ),
+      ),
+    );
+  }
+}
