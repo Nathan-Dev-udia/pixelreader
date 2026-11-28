@@ -65,6 +65,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
   late int _currentChapter;
   late int _chapterCount;
   int _currentPageInChapter = 0;
+  double? _pendingInitialChapterProgress;
   bool _pendingOpenLastPage = false;
   bool _isTransitioningChapter = false;
   late bool _isFavorite;
@@ -88,6 +89,9 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
     CoverService.instance.pause();
     _currentChapter = widget.book.currentPage < 1 ? 1 : widget.book.currentPage;
     _chapterCount = widget.book.pageCount;
+    _pendingInitialChapterProgress = widget.book.chapterProgress > 0
+        ? widget.book.chapterProgress.clamp(0.0, 1.0)
+        : null;
     _isFavorite = widget.book.isFavorite;
 
     if (widget.initialBookData != null) {
@@ -149,6 +153,11 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
     );
   }
 
+  double get _currentChapterProgress {
+    if (_cachedPages.length <= 1) return 0.0;
+    return (_currentPageInChapter / (_cachedPages.length - 1)).clamp(0.0, 1.0);
+  }
+
   void _scheduleSaveProgress() {
     _saveDebounce?.cancel();
     _saveDebounce = Timer(const Duration(milliseconds: 350), _persistProgress);
@@ -160,6 +169,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
       path: widget.book.path,
       currentPage: _currentChapter,
       pageCount: _chapterCount,
+      chapterProgress: _currentChapterProgress,
     );
   }
 
@@ -169,11 +179,13 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
     final path = widget.book.path;
     final current = _currentChapter;
     final total = _chapterCount;
+    final chapterProgress = _currentChapterProgress;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       controller.updateReadingProgress(
         path: path,
         currentPage: current,
         pageCount: total,
+        chapterProgress: chapterProgress,
       );
     });
   }
@@ -191,6 +203,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
     setState(() {
       _currentChapter = target;
       _currentPageInChapter = 0;
+      _pendingInitialChapterProgress = null;
       _pendingOpenLastPage = openAtLastPage;
       _cachedChapterIndex = null;
     });
@@ -267,6 +280,15 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
     if (_pendingOpenLastPage) {
       targetPage = math.max(0, pages.length - 1);
       _pendingOpenLastPage = false;
+      _pendingInitialChapterProgress = null;
+    } else if (_pendingInitialChapterProgress != null) {
+      final initialProgress = _pendingInitialChapterProgress!;
+      _pendingInitialChapterProgress = null;
+      targetPage = pages.length > 1
+          ? (initialProgress * (pages.length - 1))
+              .round()
+              .clamp(0, pages.length - 1)
+          : 0;
     } else if (chapterChanged) {
       targetPage = 0;
     } else if (previousPageCount > 1 && pages.length > 1) {
@@ -816,6 +838,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
                   setState(() {
                     _currentPageInChapter = pageIndex;
                   });
+                  _scheduleSaveProgress();
                 }
               },
               itemBuilder: (context, viewIndex) {

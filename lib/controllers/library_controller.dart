@@ -184,16 +184,19 @@ class LibraryController extends ChangeNotifier {
     required String path,
     required int currentPage,
     required int pageCount,
+    double chapterProgress = 0.0,
   }) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     final safeTotal = pageCount < 0 ? 0 : pageCount;
     final safePage = safeTotal > 0 ? currentPage.clamp(1, safeTotal) : currentPage;
+    final safeProgress = chapterProgress.clamp(0.0, 1.0);
 
     _allBooks = _allBooks.map((book) {
       if (book.path != path) return book;
       return book.copyWith(
         currentPage: safePage,
         pageCount: safeTotal > 0 ? safeTotal : book.pageCount,
+        chapterProgress: safeProgress,
         lastReadAt: now,
       );
     }).toList(growable: false);
@@ -204,6 +207,7 @@ class LibraryController extends ChangeNotifier {
       currentPage: safePage,
       pageCount: safeTotal,
       lastReadAt: now,
+      chapterProgress: safeProgress,
     );
   }
 

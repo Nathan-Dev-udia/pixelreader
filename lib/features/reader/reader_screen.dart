@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -51,9 +52,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
 
   final PdfViewerController _viewerController = PdfViewerController();
   final JumpHistory _jumpHistory = JumpHistory();
-  final ScrollController _reflowScrollController = ScrollController();
   final Map<int, List<String>> _reflowCache = <int, List<String>>{};
+  final Set<int> _loadingReflowPages = <int>{};
 
+  PageController? _reflowPageController;
   PdfTextSearcher? _textSearcher;
   PdfDocument? _document;
   List<PdfOutlineNode> _outline = const <PdfOutlineNode>[];
@@ -65,7 +67,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   bool _isReady = false;
   bool _reflowMode = false;
   bool _shownReflowDisclaimer = false;
-  bool _isLoadingReflow = false;
+  bool _syncingReflowPage = false;
   bool _suppressAutoJumpRecord = false;
   ReaderOrientation _orientation = ReaderOrientation.auto;
   Orientation? _lastViewportOrientation;
@@ -83,7 +85,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   @override
   void dispose() {
     _saveDebounce?.cancel();
-    _reflowScrollController.dispose();
+    _reflowPageController?.dispose();
     _textSearcher?.dispose();
     _persistProgressDeferred();
     CoverService.instance.resume();
@@ -202,10 +204,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _currentPage = clamped;
     });
     if (_reflowMode) {
-      _loadReflowPage(clamped);
-      if (_reflowScrollController.hasClients) {
-        _reflowScrollController.jumpTo(0);
-      }
+      _preloadReflowAround(clamped);
+      _syncReflowControllerToPage(clamped);
     }
     try {
       await _viewerController.goToPage(
@@ -227,10 +227,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
       _currentPage = clamped;
     });
     if (_reflowMode) {
-      _loadReflowPage(clamped);
-      if (_reflowScrollController.hasClients) {
-        _reflowScrollController.jumpTo(0);
-      }
+      _preloadReflowAround(clamped);
+      _syncReflowControllerToPage(clamped);
     }
     try {
       await _viewerController.goToPage(
@@ -243,22 +241,49 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _scheduleSaveProgress();
   }
 
+  void _syncReflowControllerToPage(int pageNumber) {
+    final controller = _reflowPageController;
+    if (controller == null || !controller.hasClients) return;
+    final maxIndex = math.max<int>(0, _pageCount - 1);
+    final targetIndex = (pageNumber - 1).clamp(0, maxIndex);
+    _syncingReflowPage = true;
+    controller.jumpToPage(targetIndex);
+    _syncingReflowPage = false;
+  }
+
+  void _onReflowPageChanged(int pageIndex) {
+    if (_syncingReflowPage || !_isReady || _pageCount <= 0) return;
+    final targetPage = (pageIndex + 1).clamp(1, _pageCount);
+    if (targetPage == _currentPage) return;
+    setState(() {
+      _currentPage = targetPage;
+    });
+    _preloadReflowAround(targetPage);
+    _scheduleSaveProgress();
+  }
+
   Future<void> _toggleReflowMode() async {
     if (!_isReady) return;
     final nextMode = !_reflowMode;
+    if (nextMode) {
+      final maxIndex = math.max<int>(0, _pageCount - 1);
+      final initialIndex = (_currentPage - 1).clamp(0, maxIndex);
+      _reflowPageController?.dispose();
+      _reflowPageController = PageController(initialPage: initialIndex);
+    }
     setState(() {
       _reflowMode = nextMode;
     });
 
     if (nextMode) {
-      await _loadReflowPage(_currentPage);
+      _preloadReflowAround(_currentPage);
       if (mounted && !_shownReflowDisclaimer) {
         _shownReflowDisclaimer = true;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             duration: Duration(seconds: 4),
             content: Text(
-              'Modo Leitura reorganiza o texto corrido. Tabelas, imagens e PDFs escaneados funcionam melhor no Modo Documento.',
+              'Modo Leitura reorganiza o texto corrido. Deslize para os lados para trocar de página.',
             ),
           ),
         );
@@ -271,15 +296,28 @@ class _ReaderScreenState extends State<ReaderScreen> {
     }
   }
 
+  void _preloadReflowAround(int centerPage) {
+    _loadReflowPage(centerPage);
+    if (centerPage + 1 <= _pageCount) {
+      _loadReflowPage(centerPage + 1);
+    }
+    if (centerPage - 1 >= 1) {
+      _loadReflowPage(centerPage - 1);
+    }
+  }
+
   Future<void> _loadReflowPage(int pageNumber) async {
     final doc = _document;
     if (doc == null || pageNumber < 1 || pageNumber > doc.pages.length) {
       return;
     }
-    if (_reflowCache.containsKey(pageNumber)) return;
+    if (_reflowCache.containsKey(pageNumber) ||
+        _loadingReflowPages.contains(pageNumber)) {
+      return;
+    }
 
     setState(() {
-      _isLoadingReflow = true;
+      _loadingReflowPages.add(pageNumber);
     });
     try {
       final rawText = await doc.pages[pageNumber - 1].loadText();
@@ -287,13 +325,13 @@ class _ReaderScreenState extends State<ReaderScreen> {
       final paragraphs = formatPdfTextForReflow(rawText?.fullText ?? '');
       setState(() {
         _reflowCache[pageNumber] = paragraphs;
-        _isLoadingReflow = false;
+        _loadingReflowPages.remove(pageNumber);
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _reflowCache[pageNumber] = const <String>[];
-        _isLoadingReflow = false;
+        _loadingReflowPages.remove(pageNumber);
       });
     }
   }
@@ -525,23 +563,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   child: viewer,
                 ),
               ),
-              if (_reflowMode)
+              if (_reflowMode && _reflowPageController != null)
                 Positioned.fill(
                   child: _PdfReflowBody(
-                    scrollController: _reflowScrollController,
-                    isLoading: _isLoadingReflow,
-                    paragraphs: _reflowCache[_currentPage] ?? const <String>[],
-                    currentPage: _currentPage,
+                    pageController: _reflowPageController!,
                     pageCount: _pageCount,
+                    reflowCache: _reflowCache,
+                    loadingPages: _loadingReflowPages,
                     readingTheme: readingTheme,
                     typography: widget.settingsController.typography,
                     onTap: _toggleControls,
-                    onPrevPage: _currentPage > 1
-                        ? () => _jumpToPage(_currentPage - 1)
-                        : null,
-                    onNextPage: _currentPage < _pageCount
-                        ? () => _jumpToPage(_currentPage + 1)
-                        : null,
+                    onPageChanged: _onReflowPageChanged,
+                    onJumpToPage: (page) => _jumpToPage(page),
                     onExitReflow: _toggleReflowMode,
                   ),
                 ),
@@ -976,152 +1009,171 @@ class _ReaderBottomBar extends StatelessWidget {
 
 class _PdfReflowBody extends StatelessWidget {
   const _PdfReflowBody({
-    required this.scrollController,
-    required this.isLoading,
-    required this.paragraphs,
-    required this.currentPage,
+    required this.pageController,
     required this.pageCount,
+    required this.reflowCache,
+    required this.loadingPages,
     required this.readingTheme,
     required this.typography,
     required this.onTap,
-    required this.onPrevPage,
-    required this.onNextPage,
+    required this.onPageChanged,
+    required this.onJumpToPage,
     required this.onExitReflow,
   });
 
-  final ScrollController scrollController;
-  final bool isLoading;
-  final List<String> paragraphs;
-  final int currentPage;
+  final PageController pageController;
   final int pageCount;
+  final Map<int, List<String>> reflowCache;
+  final Set<int> loadingPages;
   final ReadingTheme readingTheme;
   final ReaderTypographySettings typography;
   final VoidCallback onTap;
-  final VoidCallback? onPrevPage;
-  final VoidCallback? onNextPage;
+  final ValueChanged<int> onPageChanged;
+  final ValueChanged<int> onJumpToPage;
   final VoidCallback onExitReflow;
 
   @override
   Widget build(BuildContext context) {
     final bg = readingTheme.readerPageBackground;
     final fg = readingTheme.readerTextColor;
-
-    if (isLoading) {
-      return Container(
-        color: bg,
-        alignment: Alignment.center,
-        child: CircularProgressIndicator(color: fg),
-      );
-    }
-
-    if (paragraphs.isEmpty) {
-      return GestureDetector(
-        onTap: onTap,
-        child: Container(
-          color: bg,
-          padding: const EdgeInsets.all(28),
-          alignment: Alignment.center,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 400),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Icon(Icons.image_search_rounded, size: 42, color: fg),
-                const SizedBox(height: 12),
-                Text(
-                  'Esta página não possui texto extraível',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontFamily: 'serif',
-                    fontSize: 18,
-                    fontWeight: FontWeight.w600,
-                    color: fg,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Páginas apenas com imagem ou PDFs escaneados devem ser lidos no Modo Documento.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: fg.withValues(alpha: 0.78),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                FilledButton.tonal(
-                  onPressed: onExitReflow,
-                  child: const Text('Voltar ao Modo Documento'),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
     final textStyle = typography.toBaseTextStyle(color: fg);
     final textAlign =
         typography.justified ? TextAlign.justify : TextAlign.start;
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        color: bg,
-        child: SingleChildScrollView(
-          controller: scrollController,
-          padding: EdgeInsets.fromLTRB(
-            typography.horizontalPadding,
-            84,
-            typography.horizontalPadding,
-            156,
-          ),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 680),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  ...paragraphs.map(
-                    (paragraph) => Padding(
-                      padding: EdgeInsets.only(
-                        bottom: typography.paragraphSpacing,
-                      ),
-                      child: Text(
-                        paragraph,
-                        textAlign: textAlign,
-                        style: textStyle,
+    return PageView.builder(
+      controller: pageController,
+      itemCount: pageCount,
+      onPageChanged: onPageChanged,
+      itemBuilder: (context, index) {
+        final pageNumber = index + 1;
+        final isLoading =
+            loadingPages.contains(pageNumber) || !reflowCache.containsKey(pageNumber);
+        final paragraphs = reflowCache[pageNumber] ?? const <String>[];
+
+        if (isLoading) {
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: Container(
+              color: bg,
+              alignment: Alignment.center,
+              child: CircularProgressIndicator(color: fg),
+            ),
+          );
+        }
+
+        if (paragraphs.isEmpty) {
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: Container(
+              color: bg,
+              padding: const EdgeInsets.all(28),
+              alignment: Alignment.center,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 400),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(Icons.image_search_rounded, size: 42, color: fg),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Esta página não possui texto extraível',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontFamily: 'serif',
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                        color: fg,
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 20),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    const SizedBox(height: 8),
+                    Text(
+                      'Páginas apenas com imagem ou PDFs escaneados devem ser lidos no Modo Documento.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: fg.withValues(alpha: 0.78),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.tonal(
+                      onPressed: onExitReflow,
+                      child: const Text('Voltar ao Modo Documento'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: Container(
+            color: bg,
+            child: SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                typography.horizontalPadding,
+                84,
+                typography.horizontalPadding,
+                156,
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      OutlinedButton.icon(
-                        onPressed: onPrevPage,
-                        icon: const Icon(Icons.chevron_left_rounded),
-                        label: Text(
-                          currentPage > 1 ? 'Pág. ${currentPage - 1}' : 'Anterior',
+                      ...paragraphs.map(
+                        (paragraph) => Padding(
+                          padding: EdgeInsets.only(
+                            bottom: typography.paragraphSpacing,
+                          ),
+                          child: Text(
+                            paragraph,
+                            textAlign: textAlign,
+                            style: textStyle,
+                          ),
                         ),
                       ),
-                      OutlinedButton.icon(
-                        onPressed: onNextPage,
-                        icon: const Icon(Icons.chevron_right_rounded),
-                        label: Text(
-                          currentPage < pageCount
-                              ? 'Pág. ${currentPage + 1}'
-                              : 'Próxima',
-                        ),
+                      const SizedBox(height: 20),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: <Widget>[
+                          OutlinedButton.icon(
+                            onPressed: pageNumber > 1
+                                ? () => onJumpToPage(pageNumber - 1)
+                                : null,
+                            icon: const Icon(Icons.chevron_left_rounded),
+                            label: Text(
+                              pageNumber > 1
+                                  ? 'Pág. ${pageNumber - 1}'
+                                  : 'Anterior',
+                            ),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: pageNumber < pageCount
+                                ? () => onJumpToPage(pageNumber + 1)
+                                : null,
+                            icon: const Icon(Icons.chevron_right_rounded),
+                            label: Text(
+                              pageNumber < pageCount
+                                  ? 'Pág. ${pageNumber + 1}'
+                                  : 'Próxima',
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

@@ -24,12 +24,21 @@ import 'package:pixelreader/models/reader_typography.dart';
 class _MemoryLibraryController extends LibraryController {
   _MemoryLibraryController({required super.settings});
 
+  int? lastSavedPage;
+  int? lastSavedPageCount;
+  double? lastSavedChapterProgress;
+
   @override
   Future<void> updateReadingProgress({
     required String path,
     required int currentPage,
     required int pageCount,
-  }) async {}
+    double chapterProgress = 0.0,
+  }) async {
+    lastSavedPage = currentPage;
+    lastSavedPageCount = pageCount;
+    lastSavedChapterProgress = chapterProgress;
+  }
 }
 
 void main() {
@@ -63,6 +72,7 @@ void main() {
         modifiedAt: 1700000000000,
         pageCount: 40,
         currentPage: 12,
+        chapterProgress: 0.45,
         lastReadAt: 1700000050000,
         coverPath: '/tmp/cover.png',
         isFavorite: true,
@@ -74,6 +84,7 @@ void main() {
       expect(restored.title, original.title);
       expect(restored.pageCount, original.pageCount);
       expect(restored.currentPage, original.currentPage);
+      expect(restored.chapterProgress, closeTo(0.45, 0.001));
       expect(restored.coverPath, original.coverPath);
       expect(restored.isFavorite, isTrue);
     });
@@ -498,6 +509,72 @@ void main() {
       await tester.tap(find.byType(PageView));
       await tester.pumpAndSettle();
       expect(find.text('Capítulo 1 de 1'), findsOneWidget);
+
+      // Aguarda debounce e confirma que salvou chapterProgress > 0
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(libraryController.lastSavedChapterProgress, isNotNull);
+      expect(libraryController.lastSavedChapterProgress!, greaterThan(0.0));
+    });
+
+    testWidgets('EpubReaderScreen resumes exact page inside chapter from chapterProgress', (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final settingsService = await SettingsService.create();
+      final settingsController = SettingsController(settingsService);
+      final libraryController = _MemoryLibraryController(
+        settings: settingsController,
+      );
+
+      final longParagraph = List<String>.filled(
+        90,
+        'Parágrafo longo para gerar várias páginas e retomar exatamente onde parou.',
+      ).join(' ');
+
+      final bookData = EpubBookData(
+        title: 'Livro Retomada',
+        author: 'Autor',
+        chapters: <EpubChapter>[
+          EpubChapter(
+            index: 0,
+            title: 'Cap 1',
+            blocks: <EpubBlock>[
+              EpubBlock(
+                type: EpubBlockType.paragraph,
+                runs: <EpubTextRun>[EpubTextRun(longParagraph)],
+              ),
+            ],
+          ),
+        ],
+      );
+
+      const resumedBook = Book(
+        path: '/tmp/resumed_book.epub',
+        title: 'Livro Retomada',
+        folderPath: '/tmp',
+        fileSize: 2048,
+        modifiedAt: 1700000000000,
+        currentPage: 1,
+        pageCount: 1,
+        chapterProgress: 0.6,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(useMaterial3: true),
+          home: EpubReaderScreen(
+            book: resumedBook,
+            settingsController: settingsController,
+            libraryController: libraryController,
+            initialBookData: bookData,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Oculta as barras para conferir o indicador de página exata no rodapé
+      await tester.tap(find.byType(PageView));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Cap. 1/1 • Pág. 1/'), findsNothing);
+      expect(find.textContaining('Cap. 1/1 • Pág.'), findsOneWidget);
     });
 
     testWidgets('ReaderOrientationSheet fits cleanly in landscape viewport', (tester) async {

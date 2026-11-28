@@ -11,7 +11,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const _dbName = 'pixelreader.db';
-  static const _dbVersion = 1;
+  static const _dbVersion = 2;
   static const _booksTable = 'books';
 
   Database? _database;
@@ -34,6 +34,7 @@ class AppDatabase {
             modified_at INTEGER NOT NULL,
             page_count INTEGER NOT NULL DEFAULT 0,
             current_page INTEGER NOT NULL DEFAULT 1,
+            chapter_progress REAL NOT NULL DEFAULT 0.0,
             last_read_at INTEGER,
             cover_path TEXT,
             is_favorite INTEGER NOT NULL DEFAULT 0
@@ -45,6 +46,13 @@ class AppDatabase {
         await db.execute(
           'CREATE INDEX idx_books_title ON $_booksTable (title COLLATE NOCASE)',
         );
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await db.execute(
+            'ALTER TABLE $_booksTable ADD COLUMN chapter_progress REAL NOT NULL DEFAULT 0.0',
+          );
+        }
       },
     );
     return _database!;
@@ -155,6 +163,7 @@ class AppDatabase {
     required int currentPage,
     required int pageCount,
     required int lastReadAt,
+    double chapterProgress = 0.0,
   }) async {
     final db = await database;
     await db.update(
@@ -162,6 +171,7 @@ class AppDatabase {
       <String, Object?>{
         'current_page': currentPage,
         'page_count': pageCount,
+        'chapter_progress': chapterProgress,
         'last_read_at': lastReadAt,
       },
       where: 'path = ?',

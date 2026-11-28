@@ -15,6 +15,7 @@ class Book {
     required this.modifiedAt,
     this.pageCount = 0,
     this.currentPage = 1,
+    this.chapterProgress = 0.0,
     this.lastReadAt,
     this.coverPath,
     this.isFavorite = false,
@@ -28,6 +29,7 @@ class Book {
   final int modifiedAt;
   final int pageCount;
   final int currentPage;
+  final double chapterProgress;
   final int? lastReadAt;
   final String? coverPath;
   final bool isFavorite;
@@ -83,6 +85,7 @@ class Book {
     int? modifiedAt,
     int? pageCount,
     int? currentPage,
+    double? chapterProgress,
     int? lastReadAt,
     bool clearLastReadAt = false,
     String? coverPath,
@@ -98,6 +101,7 @@ class Book {
       modifiedAt: modifiedAt ?? this.modifiedAt,
       pageCount: pageCount ?? this.pageCount,
       currentPage: currentPage ?? this.currentPage,
+      chapterProgress: chapterProgress ?? this.chapterProgress,
       lastReadAt: clearLastReadAt ? null : (lastReadAt ?? this.lastReadAt),
       coverPath: clearCoverPath ? null : (coverPath ?? this.coverPath),
       isFavorite: isFavorite ?? this.isFavorite,
@@ -114,6 +118,7 @@ class Book {
       'modified_at': modifiedAt,
       'page_count': pageCount,
       'current_page': currentPage,
+      'chapter_progress': chapterProgress,
       'last_read_at': lastReadAt,
       'cover_path': coverPath,
       'is_favorite': isFavorite ? 1 : 0,
@@ -130,6 +135,7 @@ class Book {
       modifiedAt: (map['modified_at'] as num).toInt(),
       pageCount: (map['page_count'] as num?)?.toInt() ?? 0,
       currentPage: (map['current_page'] as num?)?.toInt() ?? 1,
+      chapterProgress: (map['chapter_progress'] as num?)?.toDouble() ?? 0.0,
       lastReadAt: (map['last_read_at'] as num?)?.toInt(),
       coverPath: map['cover_path'] as String?,
       isFavorite: ((map['is_favorite'] as num?)?.toInt() ?? 0) == 1,
