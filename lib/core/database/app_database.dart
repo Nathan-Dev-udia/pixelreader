@@ -2,6 +2,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../../models/book.dart';
+import '../../models/shelf.dart';
+import '../../models/wishlist_item.dart';
 import '../services/storage_scanner.dart';
 
 /// Banco de dados SQLite local para indexação da biblioteca e progresso de leitura.
@@ -11,8 +13,13 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const _dbName = 'pixelreader.db';
-  static const _dbVersion = 3;
+  static const _dbVersion = 5;
   static const _booksTable = 'books';
+  static const _shelvesTable = 'shelves';
+  static const _shelfBooksTable = 'shelf_books';
+  static const _wishlistTable = 'wishlist_items';
+  static const _wishlistFoldersTable = 'wishlist_folders';
+  static const _wishlistFolderItemsTable = 'wishlist_folder_items';
 
   Database? _database;
 
@@ -40,10 +47,57 @@ class AppDatabase {
             custom_cover_path TEXT,
             author TEXT,
             synopsis TEXT,
+            genre TEXT,
             published_year INTEGER,
             rating REAL,
             ratings_count INTEGER,
             is_favorite INTEGER NOT NULL DEFAULT 0
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE $_shelvesTable (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            created_at INTEGER NOT NULL
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE $_shelfBooksTable (
+            shelf_id INTEGER NOT NULL,
+            book_path TEXT NOT NULL,
+            added_at INTEGER NOT NULL,
+            PRIMARY KEY (shelf_id, book_path)
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE $_wishlistTable (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            author TEXT,
+            synopsis TEXT,
+            genre TEXT,
+            published_year INTEGER,
+            rating REAL,
+            ratings_count INTEGER,
+            cover_url TEXT,
+            source TEXT NOT NULL,
+            is_favorite INTEGER NOT NULL DEFAULT 0,
+            added_at INTEGER NOT NULL
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE $_wishlistFoldersTable (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            created_at INTEGER NOT NULL
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE $_wishlistFolderItemsTable (
+            folder_id INTEGER NOT NULL,
+            item_id INTEGER NOT NULL,
+            added_at INTEGER NOT NULL,
+            PRIMARY KEY (folder_id, item_id)
           )
         ''');
         await db.execute(
@@ -74,6 +128,57 @@ class AppDatabase {
           await db.execute(
             'ALTER TABLE $_booksTable ADD COLUMN ratings_count INTEGER',
           );
+        }
+        if (oldVersion < 4) {
+          await db.execute('ALTER TABLE $_booksTable ADD COLUMN genre TEXT');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS $_shelvesTable (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              name TEXT NOT NULL UNIQUE,
+              created_at INTEGER NOT NULL
+            )
+          ''');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS $_shelfBooksTable (
+              shelf_id INTEGER NOT NULL,
+              book_path TEXT NOT NULL,
+              added_at INTEGER NOT NULL,
+              PRIMARY KEY (shelf_id, book_path)
+            )
+          ''');
+        }
+        if (oldVersion < 5) {
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS $_wishlistTable (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              title TEXT NOT NULL,
+              author TEXT,
+              synopsis TEXT,
+              genre TEXT,
+              published_year INTEGER,
+              rating REAL,
+              ratings_count INTEGER,
+              cover_url TEXT,
+              source TEXT NOT NULL,
+              is_favorite INTEGER NOT NULL DEFAULT 0,
+              added_at INTEGER NOT NULL
+            )
+          ''');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS $_wishlistFoldersTable (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              name TEXT NOT NULL UNIQUE,
+              created_at INTEGER NOT NULL
+            )
+          ''');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS $_wishlistFolderItemsTable (
+              folder_id INTEGER NOT NULL,
+              item_id INTEGER NOT NULL,
+              added_at INTEGER NOT NULL,
+              PRIMARY KEY (folder_id, item_id)
+            )
+          ''');
         }
       },
     );
@@ -141,6 +246,11 @@ class AppDatabase {
         batch.delete(
           _booksTable,
           where: 'path = ?',
+          whereArgs: <Object?>[path],
+        );
+        batch.delete(
+          _shelfBooksTable,
+          where: 'book_path = ?',
           whereArgs: <Object?>[path],
         );
       }
@@ -231,6 +341,7 @@ class AppDatabase {
     required String title,
     String? author,
     String? synopsis,
+    String? genre,
     int? publishedYear,
     double? rating,
     int? ratingsCount,
@@ -242,6 +353,7 @@ class AppDatabase {
         'title': title,
         'author': author,
         'synopsis': synopsis,
+        'genre': genre,
         'published_year': publishedYear,
         'rating': rating,
         'ratings_count': ratingsCount,
@@ -249,6 +361,252 @@ class AppDatabase {
       where: 'path = ?',
       whereArgs: <Object?>[path],
     );
+  }
+
+  Future<void> clearBookMetadata({
+    required String path,
+    required String defaultTitle,
+  }) async {
+    final db = await database;
+    await db.update(
+      _booksTable,
+      <String, Object?>{
+        'title': defaultTitle,
+        'author': null,
+        'synopsis': null,
+        'genre': null,
+        'published_year': null,
+        'rating': null,
+        'ratings_count': null,
+        'custom_cover_path': null,
+      },
+      where: 'path = ?',
+      whereArgs: <Object?>[path],
+    );
+  }
+
+  Future<List<Shelf>> getAllShelves() async {
+    final db = await database;
+    final rows = await db.query(
+      _shelvesTable,
+      orderBy: 'name COLLATE NOCASE ASC',
+    );
+    return rows.map(Shelf.fromMap).toList(growable: false);
+  }
+
+  Future<Map<int, Set<String>>> getAllShelfMemberships() async {
+    final db = await database;
+    final rows = await db.query(_shelfBooksTable);
+    final result = <int, Set<String>>{};
+    for (final row in rows) {
+      final shelfId = (row['shelf_id'] as num?)?.toInt();
+      final bookPath = row['book_path'] as String?;
+      if (shelfId == null || bookPath == null) continue;
+      result.putIfAbsent(shelfId, () => <String>{}).add(bookPath);
+    }
+    return result;
+  }
+
+  Future<Shelf> createShelf(String name) async {
+    final db = await database;
+    final trimmed = name.trim();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final id = await db.insert(
+      _shelvesTable,
+      <String, Object?>{
+        'name': trimmed,
+        'created_at': now,
+      },
+    );
+    return Shelf(id: id, name: trimmed, createdAt: now);
+  }
+
+  Future<void> renameShelf({
+    required int shelfId,
+    required String name,
+  }) async {
+    final db = await database;
+    await db.update(
+      _shelvesTable,
+      <String, Object?>{'name': name.trim()},
+      where: 'id = ?',
+      whereArgs: <Object?>[shelfId],
+    );
+  }
+
+  Future<void> deleteShelf(int shelfId) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete(
+        _shelfBooksTable,
+        where: 'shelf_id = ?',
+        whereArgs: <Object?>[shelfId],
+      );
+      await txn.delete(
+        _shelvesTable,
+        where: 'id = ?',
+        whereArgs: <Object?>[shelfId],
+      );
+    });
+  }
+
+  Future<void> setBookInShelf({
+    required int shelfId,
+    required String bookPath,
+    required bool included,
+  }) async {
+    final db = await database;
+    if (included) {
+      await db.insert(
+        _shelfBooksTable,
+        <String, Object?>{
+          'shelf_id': shelfId,
+          'book_path': bookPath,
+          'added_at': DateTime.now().millisecondsSinceEpoch,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    } else {
+      await db.delete(
+        _shelfBooksTable,
+        where: 'shelf_id = ? AND book_path = ?',
+        whereArgs: <Object?>[shelfId, bookPath],
+      );
+    }
+  }
+
+  Future<List<WishlistItem>> getAllWishlistItems() async {
+    final db = await database;
+    final rows = await db.query(
+      _wishlistTable,
+      orderBy: 'is_favorite DESC, added_at DESC',
+    );
+    return rows.map(WishlistItem.fromMap).toList(growable: false);
+  }
+
+  Future<WishlistItem> insertWishlistItem(WishlistItem item) async {
+    final db = await database;
+    final id = await db.insert(_wishlistTable, item.toMap());
+    return item.copyWith(id: id);
+  }
+
+  Future<void> deleteWishlistItem(int id) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete(
+        _wishlistFolderItemsTable,
+        where: 'item_id = ?',
+        whereArgs: <Object?>[id],
+      );
+      await txn.delete(
+        _wishlistTable,
+        where: 'id = ?',
+        whereArgs: <Object?>[id],
+      );
+    });
+  }
+
+  Future<void> toggleWishlistFavorite({
+    required int id,
+    required bool isFavorite,
+  }) async {
+    final db = await database;
+    await db.update(
+      _wishlistTable,
+      <String, Object?>{'is_favorite': isFavorite ? 1 : 0},
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+    );
+  }
+
+  Future<List<WishlistFolder>> getAllWishlistFolders() async {
+    final db = await database;
+    final rows = await db.query(
+      _wishlistFoldersTable,
+      orderBy: 'name COLLATE NOCASE ASC',
+    );
+    return rows.map(WishlistFolder.fromMap).toList(growable: false);
+  }
+
+  Future<Map<int, Set<int>>> getAllWishlistFolderMemberships() async {
+    final db = await database;
+    final rows = await db.query(_wishlistFolderItemsTable);
+    final result = <int, Set<int>>{};
+    for (final row in rows) {
+      final folderId = (row['folder_id'] as num?)?.toInt();
+      final itemId = (row['item_id'] as num?)?.toInt();
+      if (folderId == null || itemId == null) continue;
+      result.putIfAbsent(folderId, () => <int>{}).add(itemId);
+    }
+    return result;
+  }
+
+  Future<WishlistFolder> createWishlistFolder(String name) async {
+    final db = await database;
+    final trimmed = name.trim();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final id = await db.insert(
+      _wishlistFoldersTable,
+      <String, Object?>{
+        'name': trimmed,
+        'created_at': now,
+      },
+    );
+    return WishlistFolder(id: id, name: trimmed, createdAt: now);
+  }
+
+  Future<void> renameWishlistFolder({
+    required int folderId,
+    required String name,
+  }) async {
+    final db = await database;
+    await db.update(
+      _wishlistFoldersTable,
+      <String, Object?>{'name': name.trim()},
+      where: 'id = ?',
+      whereArgs: <Object?>[folderId],
+    );
+  }
+
+  Future<void> deleteWishlistFolder(int folderId) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete(
+        _wishlistFolderItemsTable,
+        where: 'folder_id = ?',
+        whereArgs: <Object?>[folderId],
+      );
+      await txn.delete(
+        _wishlistFoldersTable,
+        where: 'id = ?',
+        whereArgs: <Object?>[folderId],
+      );
+    });
+  }
+
+  Future<void> setWishlistItemInFolder({
+    required int folderId,
+    required int itemId,
+    required bool included,
+  }) async {
+    final db = await database;
+    if (included) {
+      await db.insert(
+        _wishlistFolderItemsTable,
+        <String, Object?>{
+          'folder_id': folderId,
+          'item_id': itemId,
+          'added_at': DateTime.now().millisecondsSinceEpoch,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    } else {
+      await db.delete(
+        _wishlistFolderItemsTable,
+        where: 'folder_id = ? AND item_id = ?',
+        whereArgs: <Object?>[folderId, itemId],
+      );
+    }
   }
 
   Future<void> toggleFavorite({

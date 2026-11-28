@@ -53,6 +53,7 @@ class BookMetadataCandidate {
     required this.source,
     this.author,
     this.synopsis,
+    this.genre,
     this.publishedYear,
     this.rating,
     this.ratingsCount,
@@ -65,6 +66,7 @@ class BookMetadataCandidate {
   final String source;
   final String? author;
   final String? synopsis;
+  final String? genre;
   final int? publishedYear;
   final double? rating;
   final int? ratingsCount;
@@ -137,6 +139,7 @@ List<BookMetadataCandidate> parseAppleBooksResponse(
     final synopsis = rawDescription != null
         ? _cleanHtmlSynopsis(rawDescription)
         : null;
+    final genre = _extractGenres(rawItem['genres'], language: language);
 
     final publishedYear = _parseYear(rawItem['releaseDate'] as String?);
     final rating = (rawItem['averageUserRating'] as num?)?.toDouble();
@@ -154,6 +157,7 @@ List<BookMetadataCandidate> parseAppleBooksResponse(
         source: 'Apple Books',
         author: author,
         synopsis: (synopsis != null && synopsis.isNotEmpty) ? synopsis : null,
+        genre: genre,
         publishedYear: publishedYear,
         rating: rating,
         ratingsCount: ratingsCount,
@@ -195,6 +199,10 @@ List<BookMetadataCandidate> parseGoogleBooksResponse(String body) {
     }
 
     final synopsis = (info['description'] as String?)?.trim();
+    final rawLanguage = (info['language'] as String?)?.trim();
+    final language =
+        (rawLanguage != null && rawLanguage.isNotEmpty) ? rawLanguage : null;
+    final genre = _extractGenres(info['categories'], language: 'pt');
     final publishedYear = _parseYear(info['publishedDate'] as String?);
     final rating = (info['averageRating'] as num?)?.toDouble();
     final ratingsCount = (info['ratingsCount'] as num?)?.toInt();
@@ -212,16 +220,13 @@ List<BookMetadataCandidate> parseGoogleBooksResponse(String body) {
       }
     }
 
-    final rawLanguage = (info['language'] as String?)?.trim();
-    final language =
-        (rawLanguage != null && rawLanguage.isNotEmpty) ? rawLanguage : null;
-
     results.add(
       BookMetadataCandidate(
         title: title,
         source: 'Google Books',
         author: author,
         synopsis: (synopsis != null && synopsis.isNotEmpty) ? synopsis : null,
+        genre: genre,
         publishedYear: publishedYear,
         rating: rating,
         ratingsCount: ratingsCount,
@@ -278,12 +283,14 @@ List<BookMetadataCandidate> parseOpenLibraryResponse(String body) {
     final rawKey = (doc['key'] as String?)?.trim();
     final workKey =
         (rawKey != null && rawKey.startsWith('/works/')) ? rawKey : null;
+    final genre = _extractGenres(doc['subject'], language: 'pt');
 
     results.add(
       BookMetadataCandidate(
         title: title,
         source: 'Open Library',
         author: author,
+        genre: genre,
         publishedYear: year,
         rating: rating,
         ratingsCount: ratingsCount,
@@ -320,6 +327,86 @@ List<int> parseOpenLibraryEditionCoverIds(String body) {
     }
   }
   return coverIds;
+}
+
+/// Normaliza e traduz uma string de gêneros (separados por vírgula) para português.
+String? localizeGenresToPortuguese(String? rawGenre) {
+  if (rawGenre == null || rawGenre.trim().isEmpty) return null;
+  final parts = rawGenre
+      .split(',')
+      .map((part) => part.trim())
+      .where((part) => part.isNotEmpty)
+      .toList(growable: false);
+  return _extractGenres(parts, language: 'pt');
+}
+
+String? _extractGenres(dynamic rawGenres, {String? language}) {
+  if (rawGenres is! List) return null;
+  const genericLabels = <String>{
+    'livros',
+    'books',
+    'book',
+    'livro',
+    'ebooks',
+    'e-books',
+    'ficção e literatura',
+    'fiction & literature',
+    'general',
+  };
+  const ptTranslations = <String, String>{
+    'fiction for young adults': 'Ficção juvenil',
+    'young adult': 'Ficção juvenil',
+    'young adult fiction': 'Ficção juvenil',
+    'juvenile fiction': 'Ficção juvenil',
+    'children & teens': 'Infantojuvenil',
+    'fantasy': 'Fantasia',
+    'science fiction & fantasy': 'Ficção científica e fantasia',
+    'science fiction': 'Ficção científica',
+    'mysteries & thrillers': 'Mistério e suspense',
+    'mystery & thrillers': 'Mistério e suspense',
+    'mystery': 'Mistério',
+    'thrillers': 'Suspense',
+    'horror': 'Terror',
+    'classics': 'Clássicos',
+    'historical': 'Ficção histórica',
+    'historical fiction': 'Ficção histórica',
+    'nonfiction': 'Não ficção',
+    'non-fiction': 'Não ficção',
+    'biographies & memoirs': 'Biografias e memórias',
+    'history': 'História',
+    'philosophy': 'Filosofia',
+    'psychology': 'Psicologia',
+    'self-improvement': 'Desenvolvimento pessoal',
+    'self-help': 'Desenvolvimento pessoal',
+    'business & personal finance': 'Negócios e finanças',
+    'computers & internet': 'Tecnologia',
+    'computers': 'Tecnologia',
+    'action & adventure': 'Ação e aventura',
+    'adventure': 'Aventura',
+    'comics & graphic novels': 'Quadrinhos',
+    'poetry': 'Poesia',
+    'paranormal romance': 'Romance paranormal',
+    'literary': 'Literatura',
+    'fiction': 'Ficção',
+  };
+
+  final translateToPt =
+      language == null || language.trim().toLowerCase().startsWith('pt');
+  final picked = <String>[];
+  final seen = <String>{};
+  for (final raw in rawGenres) {
+    final text = raw?.toString().trim() ?? '';
+    if (text.isEmpty) continue;
+    final lower = text.toLowerCase();
+    if (genericLabels.contains(lower)) continue;
+    final localized =
+        translateToPt ? (ptTranslations[lower] ?? text) : text;
+    if (seen.add(localized.toLowerCase())) {
+      picked.add(localized);
+      if (picked.length == 3) break;
+    }
+  }
+  return picked.isEmpty ? null : picked.join(', ');
 }
 
 int? _parseYear(String? rawDate) {
@@ -385,10 +472,7 @@ class BookMetadataService {
   static const int _minLocalizedResults = 4;
 
   String _resolveLanguageCode(String? languageCode) {
-    final raw = (languageCode != null && languageCode.trim().isNotEmpty)
-        ? languageCode
-        : PlatformDispatcher.instance.locale.languageCode;
-    final trimmed = raw.trim();
+    final trimmed = languageCode?.trim() ?? '';
     return trimmed.isNotEmpty ? trimmed : 'pt-BR';
   }
 
@@ -445,6 +529,7 @@ class BookMetadataService {
         source: item.source,
         author: item.author,
         synopsis: item.synopsis,
+        genre: item.genre ?? match.genre,
         publishedYear: item.publishedYear ?? match.publishedYear,
         rating: match.rating,
         ratingsCount: match.ratingsCount ?? item.ratingsCount,
@@ -708,6 +793,24 @@ class BookMetadataService {
     }
   }
 
+  String? _appleBooksLangParam(String? language) {
+    if (language == null) return null;
+    switch (language.trim().toLowerCase()) {
+      case 'pt':
+        return 'pt_br';
+      case 'es':
+        return 'es_es';
+      case 'fr':
+        return 'fr_fr';
+      case 'de':
+        return 'de_de';
+      case 'it':
+        return 'it_it';
+      default:
+        return null;
+    }
+  }
+
   Future<List<BookMetadataCandidate>> _fetchAppleBooks(
     String query, {
     required int limit,
@@ -715,6 +818,7 @@ class BookMetadataService {
     String? language,
   }) async {
     try {
+      final langParam = _appleBooksLangParam(language);
       final uri = Uri.https(
         'itunes.apple.com',
         '/search',
@@ -723,6 +827,7 @@ class BookMetadataService {
           'media': 'ebook',
           'country': countryCode,
           'limit': '$limit',
+          'lang': ?langParam,
         },
       );
       final response = await _client.get(uri).timeout(_timeout);

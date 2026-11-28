@@ -1,0 +1,713 @@
+import 'package:flutter/material.dart';
+
+import '../../controllers/library_controller.dart';
+import '../../controllers/settings_controller.dart';
+import '../../models/book.dart';
+import '../../models/shelf.dart';
+import '../library/book_details_screen.dart';
+import '../library/widgets/book_cover.dart';
+import '../reader/epub_reader_screen.dart';
+import '../reader/reader_screen.dart';
+
+/// Abre um painel para marcar em quais prateleiras o livro participa (ou criar uma nova).
+Future<void> showBookShelvesSheet({
+  required BuildContext context,
+  required Book book,
+  required LibraryController libraryController,
+}) async {
+  await showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    isScrollControlled: true,
+    builder: (sheetContext) {
+      return _BookShelvesPickerSheet(
+        book: book,
+        libraryController: libraryController,
+      );
+    },
+  );
+}
+
+Future<String?> _promptShelfNameDialog({
+  required BuildContext context,
+  required String title,
+  String initialName = '',
+  String confirmLabel = 'Salvar',
+}) async {
+  final controller = TextEditingController(text: initialName);
+  final result = await showDialog<String>(
+    context: context,
+    builder: (dialogContext) {
+      return AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(
+            hintText: 'Ex.: Fantasia, Faculdade, Mangás...',
+            border: OutlineInputBorder(),
+            isDense: true,
+          ),
+          onSubmitted: (value) {
+            final trimmed = value.trim();
+            if (trimmed.isNotEmpty) {
+              Navigator.of(dialogContext).pop(trimmed);
+            }
+          },
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final trimmed = controller.text.trim();
+              if (trimmed.isNotEmpty) {
+                Navigator.of(dialogContext).pop(trimmed);
+              }
+            },
+            child: Text(confirmLabel),
+          ),
+        ],
+      );
+    },
+  );
+  controller.dispose();
+  return result;
+}
+
+class _BookShelvesPickerSheet extends StatelessWidget {
+  const _BookShelvesPickerSheet({
+    required this.book,
+    required this.libraryController,
+  });
+
+  final Book book;
+  final LibraryController libraryController;
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    return AnimatedBuilder(
+      animation: libraryController,
+      builder: (context, _) {
+        final shelves = libraryController.shelves;
+        final memberIds = libraryController.shelfIdsForBook(book.path);
+
+        return Padding(
+          padding: EdgeInsets.only(bottom: bottomInset),
+          child: SafeArea(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                ListTile(
+                  title: const Text(
+                    'Organizar em prateleiras',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    book.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: TextButton.icon(
+                    onPressed: () async {
+                      final name = await _promptShelfNameDialog(
+                        context: context,
+                        title: 'Nova prateleira',
+                        confirmLabel: 'Criar',
+                      );
+                      if (name == null) return;
+                      final shelf = await libraryController.createShelf(name);
+                      if (shelf != null) {
+                        await libraryController.toggleBookInShelf(
+                          shelfId: shelf.id,
+                          bookPath: book.path,
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('Nova'),
+                  ),
+                ),
+                const Divider(height: 1),
+                if (shelves.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(24, 24, 24, 32),
+                    child: Text(
+                      'Nenhuma prateleira criada ainda. Toque em "+ Nova" para criar a primeira.',
+                      textAlign: TextAlign.center,
+                    ),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 340),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: shelves.length,
+                      itemBuilder: (context, index) {
+                        final shelf = shelves[index];
+                        final checked = memberIds.contains(shelf.id);
+                        return CheckboxListTile(
+                          value: checked,
+                          title: Text(shelf.name),
+                          subtitle: Text(
+                            '${libraryController.bookCountInShelf(shelf.id)} item(ns)',
+                          ),
+                          onChanged: (_) => libraryController.toggleBookInShelf(
+                            shelfId: shelf.id,
+                            bookPath: book.path,
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Aba de Prateleiras com AppBar própria.
+class ShelvesScreen extends StatelessWidget {
+  const ShelvesScreen({
+    super.key,
+    required this.settingsController,
+    required this.libraryController,
+  });
+
+  final SettingsController settingsController;
+  final LibraryController libraryController;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Prateleiras')),
+      body: ShelvesTabContent(
+        settingsController: settingsController,
+        libraryController: libraryController,
+      ),
+    );
+  }
+}
+
+/// Conteúdo incorporável da aba Prateleiras (sem AppBar própria) para usar em abas.
+class ShelvesTabContent extends StatelessWidget {
+  const ShelvesTabContent({
+    super.key,
+    required this.settingsController,
+    required this.libraryController,
+  });
+
+  final SettingsController settingsController;
+  final LibraryController libraryController;
+
+  Future<void> _createShelf(BuildContext context) async {
+    final name = await _promptShelfNameDialog(
+      context: context,
+      title: 'Nova prateleira',
+      confirmLabel: 'Criar',
+    );
+    if (name == null) return;
+    await libraryController.createShelf(name);
+  }
+
+  Future<void> _renameShelf(BuildContext context, Shelf shelf) async {
+    final name = await _promptShelfNameDialog(
+      context: context,
+      title: 'Renomear prateleira',
+      initialName: shelf.name,
+    );
+    if (name == null) return;
+    await libraryController.renameShelf(shelfId: shelf.id, name: name);
+  }
+
+  Future<void> _deleteShelf(BuildContext context, Shelf shelf) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Excluir prateleira'),
+        content: Text(
+          'Excluir a prateleira "${shelf.name}"? Os arquivos no aparelho não serão apagados.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Excluir'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await libraryController.deleteShelf(shelf.id);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return AnimatedBuilder(
+      animation: libraryController,
+      builder: (context, _) {
+        final shelves = libraryController.shelves;
+
+        return Scaffold(
+          floatingActionButton: FloatingActionButton.extended(
+            onPressed: () => _createShelf(context),
+            icon: const Icon(Icons.create_new_folder_outlined),
+            label: const Text('Nova prateleira'),
+          ),
+          body: shelves.isEmpty
+              ? Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(28),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 380),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Container(
+                            width: 72,
+                            height: 72,
+                            decoration: BoxDecoration(
+                              color: colorScheme.primary.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Icon(
+                              Icons.collections_bookmark_outlined,
+                              size: 36,
+                              color: colorScheme.primary,
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                          Text(
+                            'Organize seus livros por prateleiras',
+                            style: theme.textTheme.headlineSmall,
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            'Crie listas ou pastas virtuais para separar gêneros, séries, artigos ou documentos de trabalho sem mover arquivos.',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: colorScheme.onSurface.withValues(alpha: 0.78),
+                              height: 1.45,
+                            ),
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    12,
+                    16,
+                    96 + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  itemCount: shelves.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  itemBuilder: (context, index) {
+                    final shelf = shelves[index];
+                    final books = libraryController.booksInShelf(shelf.id);
+                    return _ShelfCard(
+                      shelf: shelf,
+                      books: books,
+                      onTap: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute<void>(
+                          builder: (context) => _ShelfDetailScreen(
+                            shelfId: shelf.id,
+                            settingsController: settingsController,
+                            libraryController: libraryController,
+                          ),
+                        ),
+                      ),
+                      onRename: () => _renameShelf(context, shelf),
+                      onDelete: () => _deleteShelf(context, shelf),
+                    );
+                  },
+                ),
+        );
+      },
+    );
+  }
+}
+
+class _ShelfCard extends StatelessWidget {
+  const _ShelfCard({
+    required this.shelf,
+    required this.books,
+    required this.onTap,
+    required this.onRename,
+    required this.onDelete,
+  });
+
+  final Shelf shelf;
+  final List<Book> books;
+  final VoidCallback onTap;
+  final VoidCallback onRename;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final previewBooks = books.take(3).toList(growable: false);
+    final countLabel = books.length == 1 ? '1 livro' : '${books.length} livros';
+
+    return Card(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: <Widget>[
+              if (previewBooks.isEmpty)
+                Container(
+                  width: 56,
+                  height: 76,
+                  decoration: BoxDecoration(
+                    color: colorScheme.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(
+                    Icons.collections_bookmark_outlined,
+                    color: colorScheme.primary,
+                  ),
+                )
+              else
+                SizedBox(
+                  width: 56 + (previewBooks.length - 1) * 10,
+                  height: 76,
+                  child: Stack(
+                    children: <Widget>[
+                      for (int i = previewBooks.length - 1; i >= 0; i--)
+                        Positioned(
+                          left: i * 10.0,
+                          top: 0,
+                          bottom: 0,
+                          width: 52,
+                          child: BookCover(
+                            book: previewBooks[i],
+                            borderRadius: 6,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      shelf.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontFamily: 'serif',
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(countLabel, style: theme.textTheme.bodySmall),
+                  ],
+                ),
+              ),
+              PopupMenuButton<String>(
+                onSelected: (value) {
+                  if (value == 'rename') onRename();
+                  if (value == 'delete') onDelete();
+                },
+                itemBuilder: (context) => const <PopupMenuEntry<String>>[
+                  PopupMenuItem<String>(
+                    value: 'rename',
+                    child: Text('Renomear'),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'delete',
+                    child: Text('Excluir'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ShelfDetailScreen extends StatelessWidget {
+  const _ShelfDetailScreen({
+    required this.shelfId,
+    required this.settingsController,
+    required this.libraryController,
+  });
+
+  final int shelfId;
+  final SettingsController settingsController;
+  final LibraryController libraryController;
+
+  Future<void> _openBook(BuildContext context, Book book) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (context) => book.format == BookFormat.epub
+            ? EpubReaderScreen(
+                book: book,
+                settingsController: settingsController,
+                libraryController: libraryController,
+              )
+            : ReaderScreen(
+                book: book,
+                settingsController: settingsController,
+                libraryController: libraryController,
+              ),
+      ),
+    );
+  }
+
+  Future<void> _openAddBooksSheet(BuildContext context, Shelf shelf) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        final bottomInset = MediaQuery.paddingOf(sheetContext).bottom;
+        return AnimatedBuilder(
+          animation: libraryController,
+          builder: (context, _) {
+            final allBooks = libraryController.allBooks;
+            final currentMembers = libraryController
+                .booksInShelf(shelfId)
+                .map((b) => b.path)
+                .toSet();
+
+            return DraggableScrollableSheet(
+              expand: false,
+              initialChildSize: 0.72,
+              minChildSize: 0.45,
+              maxChildSize: 0.92,
+              builder: (context, scrollController) {
+                return Column(
+                  children: <Widget>[
+                    ListTile(
+                      title: Text(
+                        'Adicionar livros em "${shelf.name}"',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    Expanded(
+                      child: allBooks.isEmpty
+                          ? const Center(
+                              child: Padding(
+                                padding: EdgeInsets.all(24),
+                                child: Text(
+                                  'Nenhum livro na biblioteca ainda.',
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            )
+                          : ListView.builder(
+                              controller: scrollController,
+                              padding: EdgeInsets.only(bottom: 16 + bottomInset),
+                              itemCount: allBooks.length,
+                              itemBuilder: (context, index) {
+                                final book = allBooks[index];
+                                final checked =
+                                    currentMembers.contains(book.path);
+                                return CheckboxListTile(
+                                  value: checked,
+                                  title: Text(
+                                    book.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  subtitle: Text(
+                                    book.author != null &&
+                                            book.author!.isNotEmpty
+                                        ? '${book.author!} • ${book.formatLabel}'
+                                        : '${book.folderName} • ${book.formatLabel}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  onChanged: (_) =>
+                                      libraryController.toggleBookInShelf(
+                                    shelfId: shelfId,
+                                    bookPath: book.path,
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _showItemActions(
+    BuildContext context,
+    Book book,
+  ) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            ListTile(
+              leading: const Icon(Icons.menu_book_rounded),
+              title: Text(book.hasStarted ? 'Continuar lendo' : 'Abrir livro'),
+              onTap: () => Navigator.of(sheetContext).pop('open'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.info_outline_rounded),
+              title: const Text('Ver detalhes'),
+              onTap: () => Navigator.of(sheetContext).pop('details'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.playlist_remove_rounded),
+              title: const Text('Remover desta prateleira'),
+              onTap: () => Navigator.of(sheetContext).pop('remove'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!context.mounted || action == null) return;
+    switch (action) {
+      case 'open':
+        await _openBook(context, book);
+      case 'details':
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute<void>(
+            builder: (context) => BookDetailsScreen(
+              bookPath: book.path,
+              initialBook: book,
+              settingsController: settingsController,
+              libraryController: libraryController,
+            ),
+          ),
+        );
+      case 'remove':
+        await libraryController.toggleBookInShelf(
+          shelfId: shelfId,
+          bookPath: book.path,
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AnimatedBuilder(
+      animation: libraryController,
+      builder: (context, _) {
+        Shelf? shelf;
+        for (final item in libraryController.shelves) {
+          if (item.id == shelfId) {
+            shelf = item;
+            break;
+          }
+        }
+        if (shelf == null) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Prateleira')),
+            body: const Center(child: Text('Prateleira removida.')),
+          );
+        }
+
+        final books = libraryController.booksInShelf(shelfId);
+
+        return Scaffold(
+          appBar: AppBar(title: Text(shelf.name)),
+          floatingActionButton: FloatingActionButton.extended(
+            onPressed: () => _openAddBooksSheet(context, shelf!),
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('Adicionar livros'),
+          ),
+          body: books.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      'Esta prateleira está vazia.\nToque em "Adicionar livros" para incluir títulos aqui.',
+                      style: theme.textTheme.bodyMedium,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    12,
+                    16,
+                    96 + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  itemCount: books.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (context, index) {
+                    final book = books[index];
+                    final subtitle = book.hasStarted && book.pageCount > 0
+                        ? '${book.progressPercent}% • lido'
+                        : '${book.folderName} • ${book.formattedSize}';
+                    return Card(
+                      child: ListTile(
+                        onTap: () => _openBook(context, book),
+                        onLongPress: () => _showItemActions(context, book),
+                        leading: SizedBox(
+                          width: 44,
+                          height: 62,
+                          child: BookCover(book: book, borderRadius: 6),
+                        ),
+                        title: Text(
+                          book.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: IconButton(
+                          tooltip: 'Remover da prateleira',
+                          icon: const Icon(Icons.close_rounded, size: 20),
+                          onPressed: () => libraryController.toggleBookInShelf(
+                            shelfId: shelfId,
+                            bookPath: book.path,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        );
+      },
+    );
+  }
+}

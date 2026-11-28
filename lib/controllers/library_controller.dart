@@ -1,10 +1,13 @@
 import 'package:flutter/foundation.dart';
 
 import '../core/database/app_database.dart';
+import '../core/services/book_metadata_service.dart';
 import '../core/services/cover_service.dart';
 import '../core/services/permission_service.dart';
 import '../core/services/storage_scanner.dart';
 import '../models/book.dart';
+import '../models/shelf.dart';
+import '../models/wishlist_item.dart';
 import 'settings_controller.dart';
 
 enum LibrarySortOrder {
@@ -33,6 +36,11 @@ class LibraryController extends ChangeNotifier {
   final CoverService _coverService;
 
   List<Book> _allBooks = const <Book>[];
+  List<Shelf> _shelves = const <Shelf>[];
+  Map<int, Set<String>> _shelfBookPaths = <int, Set<String>>{};
+  List<WishlistItem> _wishlistItems = const <WishlistItem>[];
+  List<WishlistFolder> _wishlistFolders = const <WishlistFolder>[];
+  Map<int, Set<int>> _wishlistFolderItemIds = <int, Set<int>>{};
   String _searchQuery = '';
   bool _favoritesOnly = false;
   LibrarySortOrder _sortOrder = LibrarySortOrder.recent;
@@ -42,6 +50,71 @@ class LibraryController extends ChangeNotifier {
   String? _lastError;
 
   List<Book> get allBooks => _allBooks;
+  List<Shelf> get shelves => _shelves;
+  List<WishlistItem> get wishlistItems => _wishlistItems;
+  List<WishlistFolder> get wishlistFolders => _wishlistFolders;
+
+  List<WishlistItem> wishlistItemsInFolder(int folderId) {
+    final ids = _wishlistFolderItemIds[folderId];
+    if (ids == null || ids.isEmpty) return const <WishlistItem>[];
+    return _wishlistItems
+        .where((item) => item.id != null && ids.contains(item.id))
+        .toList(growable: false);
+  }
+
+  Set<int> wishlistFolderIdsForItem(int itemId) {
+    final ids = <int>{};
+    for (final entry in _wishlistFolderItemIds.entries) {
+      if (entry.value.contains(itemId)) {
+        ids.add(entry.key);
+      }
+    }
+    return ids;
+  }
+
+  int wishlistCountInFolder(int folderId) {
+    final ids = _wishlistFolderItemIds[folderId];
+    if (ids == null || ids.isEmpty) return 0;
+    return _wishlistItems
+        .where((item) => item.id != null && ids.contains(item.id))
+        .length;
+  }
+
+  bool isCandidateInWishlist(BookMetadataCandidate candidate) {
+    final targetTitle = candidate.title.trim().toLowerCase();
+    final targetAuthor = (candidate.author ?? '').trim().toLowerCase();
+    for (final item in _wishlistItems) {
+      if (item.title.trim().toLowerCase() == targetTitle &&
+          (item.author ?? '').trim().toLowerCase() == targetAuthor) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  List<Book> booksInShelf(int shelfId) {
+    final paths = _shelfBookPaths[shelfId];
+    if (paths == null || paths.isEmpty) return const <Book>[];
+    return _allBooks
+        .where((book) => paths.contains(book.path))
+        .toList(growable: false);
+  }
+
+  Set<int> shelfIdsForBook(String bookPath) {
+    final ids = <int>{};
+    for (final entry in _shelfBookPaths.entries) {
+      if (entry.value.contains(bookPath)) {
+        ids.add(entry.key);
+      }
+    }
+    return ids;
+  }
+
+  int bookCountInShelf(int shelfId) {
+    final paths = _shelfBookPaths[shelfId];
+    if (paths == null || paths.isEmpty) return 0;
+    return _allBooks.where((book) => paths.contains(book.path)).length;
+  }
 
   Book? findBookByPath(String path) {
     for (final book in _allBooks) {
@@ -69,6 +142,15 @@ class LibraryController extends ChangeNotifier {
     return latest;
   }
 
+  /// Livros já abertos ordenados do mais recente para o mais antigo.
+  List<Book> get recentlyOpenedBooks {
+    final opened = _allBooks
+        .where((book) => book.lastReadAt != null)
+        .toList(growable: true);
+    opened.sort((a, b) => b.lastReadAt!.compareTo(a.lastReadAt!));
+    return opened;
+  }
+
   /// Lista filtrada e ordenada pronta para renderização na biblioteca.
   List<Book> get visibleBooks {
     final query = _searchQuery.trim().toLowerCase();
@@ -76,7 +158,9 @@ class LibraryController extends ChangeNotifier {
       if (_favoritesOnly && !book.isFavorite) return false;
       if (query.isEmpty) return true;
       return book.title.toLowerCase().contains(query) ||
-          book.folderName.toLowerCase().contains(query);
+          book.folderName.toLowerCase().contains(query) ||
+          (book.author?.toLowerCase().contains(query) ?? false) ||
+          (book.genre?.toLowerCase().contains(query) ?? false);
     }).toList(growable: true);
 
     filtered.sort((a, b) {
@@ -107,6 +191,12 @@ class LibraryController extends ChangeNotifier {
 
     try {
       _allBooks = await _database.getAllBooks();
+      _shelves = await _database.getAllShelves();
+      _shelfBookPaths = await _database.getAllShelfMemberships();
+      _wishlistItems = await _database.getAllWishlistItems();
+      _wishlistFolders = await _database.getAllWishlistFolders();
+      _wishlistFolderItemIds =
+          await _database.getAllWishlistFolderMemberships();
       _hasPermission = await PermissionService.hasStoragePermission();
     } catch (error) {
       _lastError = 'Falha ao carregar biblioteca local: $error';
@@ -259,6 +349,7 @@ class LibraryController extends ChangeNotifier {
     required String title,
     String? author,
     String? synopsis,
+    String? genre,
     int? publishedYear,
     double? rating,
     int? ratingsCount,
@@ -269,6 +360,7 @@ class LibraryController extends ChangeNotifier {
         title: title,
         author: author,
         synopsis: synopsis,
+        genre: genre,
         publishedYear: publishedYear,
         rating: rating,
         ratingsCount: ratingsCount,
@@ -281,9 +373,89 @@ class LibraryController extends ChangeNotifier {
       title: title,
       author: author,
       synopsis: synopsis,
+      genre: genre,
       publishedYear: publishedYear,
       rating: rating,
       ratingsCount: ratingsCount,
+    );
+  }
+
+  Future<void> clearBookMetadata({
+    required String path,
+    required String defaultTitle,
+  }) async {
+    _allBooks = _allBooks.map((book) {
+      if (book.path != path) return book;
+      return book.copyWith(
+        title: defaultTitle,
+        clearMetadata: true,
+      );
+    }).toList(growable: false);
+    notifyListeners();
+
+    await _database.clearBookMetadata(
+      path: path,
+      defaultTitle: defaultTitle,
+    );
+  }
+
+  Future<Shelf?> createShelf(String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return null;
+    for (final existing in _shelves) {
+      if (existing.name.toLowerCase() == trimmed.toLowerCase()) {
+        return existing;
+      }
+    }
+    final shelf = await _database.createShelf(trimmed);
+    _shelves = <Shelf>[..._shelves, shelf]
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    _shelfBookPaths.putIfAbsent(shelf.id, () => <String>{});
+    notifyListeners();
+    return shelf;
+  }
+
+  Future<void> renameShelf({
+    required int shelfId,
+    required String name,
+  }) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    _shelves = _shelves
+        .map((s) => s.id == shelfId ? s.copyWith(name: trimmed) : s)
+        .toList(growable: true)
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    notifyListeners();
+    await _database.renameShelf(shelfId: shelfId, name: trimmed);
+  }
+
+  Future<void> deleteShelf(int shelfId) async {
+    _shelves =
+        _shelves.where((s) => s.id != shelfId).toList(growable: false);
+    _shelfBookPaths = Map<int, Set<String>>.from(_shelfBookPaths)
+      ..remove(shelfId);
+    notifyListeners();
+    await _database.deleteShelf(shelfId);
+  }
+
+  Future<void> toggleBookInShelf({
+    required int shelfId,
+    required String bookPath,
+  }) async {
+    final nextPaths = Set<String>.from(_shelfBookPaths[shelfId] ?? <String>{});
+    final included = !nextPaths.contains(bookPath);
+    if (included) {
+      nextPaths.add(bookPath);
+    } else {
+      nextPaths.remove(bookPath);
+    }
+    _shelfBookPaths = Map<int, Set<String>>.from(_shelfBookPaths)
+      ..[shelfId] = nextPaths;
+    notifyListeners();
+    await _database.setBookInShelf(
+      shelfId: shelfId,
+      bookPath: bookPath,
+      included: included,
     );
   }
 
@@ -305,5 +477,126 @@ class LibraryController extends ChangeNotifier {
         .map((book) => book.copyWith(clearCoverPath: true))
         .toList(growable: false);
     notifyListeners();
+  }
+
+  Future<WishlistItem?> addCandidateToWishlist(
+    BookMetadataCandidate candidate,
+  ) async {
+    final targetTitle = candidate.title.trim().toLowerCase();
+    final targetAuthor = (candidate.author ?? '').trim().toLowerCase();
+    for (final existing in _wishlistItems) {
+      if (existing.title.trim().toLowerCase() == targetTitle &&
+          (existing.author ?? '').trim().toLowerCase() == targetAuthor) {
+        return existing;
+      }
+    }
+
+    final item = WishlistItem(
+      title: candidate.title,
+      author: candidate.author,
+      synopsis: candidate.synopsis,
+      genre: candidate.genre,
+      publishedYear: candidate.publishedYear,
+      rating: candidate.rating,
+      ratingsCount: candidate.ratingsCount,
+      coverUrl: candidate.coverUrl,
+      source: candidate.source,
+      addedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+
+    final inserted = await _database.insertWishlistItem(item);
+    _wishlistItems = <WishlistItem>[inserted, ..._wishlistItems];
+    notifyListeners();
+    return inserted;
+  }
+
+  Future<void> removeWishlistItem(int itemId) async {
+    _wishlistItems =
+        _wishlistItems.where((e) => e.id != itemId).toList(growable: false);
+    _wishlistFolderItemIds = <int, Set<int>>{
+      for (final entry in _wishlistFolderItemIds.entries)
+        entry.key: Set<int>.from(entry.value)..remove(itemId),
+    };
+    notifyListeners();
+    await _database.deleteWishlistItem(itemId);
+  }
+
+  Future<void> toggleWishlistFavorite(WishlistItem item) async {
+    final id = item.id;
+    if (id == null) return;
+    final nextValue = !item.isFavorite;
+    _wishlistItems = _wishlistItems.map((entry) {
+      if (entry.id != id) return entry;
+      return entry.copyWith(isFavorite: nextValue);
+    }).toList(growable: true)
+      ..sort((a, b) {
+        if (a.isFavorite != b.isFavorite) {
+          return a.isFavorite ? -1 : 1;
+        }
+        return b.addedAt.compareTo(a.addedAt);
+      });
+    notifyListeners();
+    await _database.toggleWishlistFavorite(id: id, isFavorite: nextValue);
+  }
+
+  Future<WishlistFolder?> createWishlistFolder(String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return null;
+    for (final existing in _wishlistFolders) {
+      if (existing.name.toLowerCase() == trimmed.toLowerCase()) {
+        return existing;
+      }
+    }
+    final folder = await _database.createWishlistFolder(trimmed);
+    _wishlistFolders = <WishlistFolder>[..._wishlistFolders, folder]
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    _wishlistFolderItemIds.putIfAbsent(folder.id, () => <int>{});
+    notifyListeners();
+    return folder;
+  }
+
+  Future<void> renameWishlistFolder({
+    required int folderId,
+    required String name,
+  }) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    _wishlistFolders = _wishlistFolders
+        .map((f) => f.id == folderId ? f.copyWith(name: trimmed) : f)
+        .toList(growable: true)
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    notifyListeners();
+    await _database.renameWishlistFolder(folderId: folderId, name: trimmed);
+  }
+
+  Future<void> deleteWishlistFolder(int folderId) async {
+    _wishlistFolders =
+        _wishlistFolders.where((f) => f.id != folderId).toList(growable: false);
+    _wishlistFolderItemIds =
+        Map<int, Set<int>>.from(_wishlistFolderItemIds)..remove(folderId);
+    notifyListeners();
+    await _database.deleteWishlistFolder(folderId);
+  }
+
+  Future<void> toggleWishlistItemInFolder({
+    required int folderId,
+    required int itemId,
+  }) async {
+    final nextIds =
+        Set<int>.from(_wishlistFolderItemIds[folderId] ?? <int>{});
+    final included = !nextIds.contains(itemId);
+    if (included) {
+      nextIds.add(itemId);
+    } else {
+      nextIds.remove(itemId);
+    }
+    _wishlistFolderItemIds = Map<int, Set<int>>.from(_wishlistFolderItemIds)
+      ..[folderId] = nextIds;
+    notifyListeners();
+    await _database.setWishlistItemInFolder(
+      folderId: folderId,
+      itemId: itemId,
+      included: included,
+    );
   }
 }

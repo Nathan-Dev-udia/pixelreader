@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 
 import '../../controllers/library_controller.dart';
 import '../../controllers/settings_controller.dart';
@@ -6,6 +7,7 @@ import '../../core/services/book_metadata_service.dart';
 import '../../models/book.dart';
 import '../reader/epub_reader_screen.dart';
 import '../reader/reader_screen.dart';
+import '../shelves/shelves_screen.dart';
 import 'widgets/book_cover.dart';
 
 /// Tela de detalhes do livro: exibe metadados, sinopse, busca online
@@ -85,6 +87,7 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
         title: resolved.title,
         author: resolved.author ?? book.author,
         synopsis: resolved.synopsis ?? book.synopsis,
+        genre: resolved.genre ?? book.genre,
         publishedYear: resolved.publishedYear ?? book.publishedYear,
         rating: resolved.rating ?? book.rating,
         ratingsCount: resolved.ratingsCount ?? book.ratingsCount,
@@ -251,6 +254,47 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
     }
   }
 
+  Future<void> _clearBookMetadata(Book book) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Excluir metadados'),
+        content: const Text(
+          'Remover autor, sinopse, gênero, ano, avaliações e capa baixada? O título voltará ao nome do arquivo.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Excluir'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isBusy = true);
+    try {
+      await _metadataService.deleteCustomCoverFile(book.customCoverPath);
+      await widget.libraryController.clearBookMetadata(
+        path: book.path,
+        defaultTitle: p.basenameWithoutExtension(book.path),
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Metadados excluídos.')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isBusy = false);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -276,6 +320,15 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
           appBar: AppBar(
             title: const Text('Detalhes do livro'),
             actions: <Widget>[
+              IconButton(
+                tooltip: 'Prateleiras',
+                onPressed: () => showBookShelvesSheet(
+                  context: context,
+                  book: book,
+                  libraryController: widget.libraryController,
+                ),
+                icon: const Icon(Icons.collections_bookmark_outlined),
+              ),
               IconButton(
                 tooltip: book.isFavorite ? 'Remover favorito' : 'Favoritar',
                 onPressed: () => widget.libraryController.toggleFavorite(book),
@@ -408,6 +461,28 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
                           ],
                         ),
                       ],
+                      if (localizeGenresToPortuguese(book.genre)
+                          case final localizedGenre?) ...<Widget>[
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colorScheme.secondary.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            localizedGenre,
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: colorScheme.secondary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 20),
@@ -471,19 +546,6 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
                       ),
                     ],
                   ),
-                  if (book.customCoverPath != null &&
-                      book.customCoverPath!.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton.icon(
-                        onPressed:
-                            _isBusy ? null : () => _restoreOriginalCover(book),
-                        icon: const Icon(Icons.restore_rounded, size: 18),
-                        label: const Text('Restaurar capa original'),
-                      ),
-                    ),
-                  ],
                   const SizedBox(height: 20),
                   Text(
                     'Sinopse',
@@ -556,6 +618,47 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
                       ],
                     ),
                   ),
+                  if ((book.customCoverPath != null &&
+                          book.customCoverPath!.isNotEmpty) ||
+                      book.hasCustomMetadata) ...<Widget>[
+                    const SizedBox(height: 20),
+                    if (book.customCoverPath != null &&
+                        book.customCoverPath!.isNotEmpty)
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: _isBusy
+                              ? null
+                              : () => _restoreOriginalCover(book),
+                          icon: const Icon(Icons.restore_rounded, size: 18),
+                          label: const Text('Restaurar capa original'),
+                        ),
+                      ),
+                    if (book.customCoverPath != null &&
+                        book.customCoverPath!.isNotEmpty &&
+                        book.hasCustomMetadata)
+                      const SizedBox(height: 10),
+                    if (book.hasCustomMetadata)
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: colorScheme.error,
+                            side: BorderSide(
+                              color: colorScheme.error.withValues(alpha: 0.45),
+                            ),
+                          ),
+                          onPressed: _isBusy
+                              ? null
+                              : () => _clearBookMetadata(book),
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            size: 18,
+                          ),
+                          label: const Text('Excluir metadados'),
+                        ),
+                      ),
+                  ],
                 ],
               ),
               if (_isBusy)
@@ -618,11 +721,7 @@ class _MetadataSearchSheetState extends State<_MetadataSearchSheet> {
     }
 
     setState(() => _isLoading = true);
-    final languageCode = Localizations.maybeLocaleOf(context)?.languageCode;
-    final items = await widget.metadataService.searchMetadata(
-      query,
-      languageCode: languageCode,
-    );
+    final items = await widget.metadataService.searchMetadata(query);
     if (!mounted) return;
     setState(() {
       _results = items;
@@ -701,6 +800,7 @@ class _MetadataSearchSheetState extends State<_MetadataSearchSheet> {
                             final item = _results[index];
                             final metaParts = <String>[
                               if (item.author != null) item.author!,
+                              if (item.genre != null) item.genre!,
                               if (item.publishedYear != null)
                                 '${item.publishedYear}',
                               if (item.rating != null)
@@ -792,11 +892,7 @@ class _AlternativeCoversSheetState extends State<_AlternativeCoversSheet> {
     }
 
     setState(() => _isLoading = true);
-    final languageCode = Localizations.maybeLocaleOf(context)?.languageCode;
-    final items = await widget.metadataService.searchAlternativeCovers(
-      query,
-      languageCode: languageCode,
-    );
+    final items = await widget.metadataService.searchAlternativeCovers(query);
     if (!mounted) return;
     setState(() {
       _covers = items;

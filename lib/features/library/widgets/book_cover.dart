@@ -160,9 +160,9 @@ class _PlaceholderCover extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final bgColor = isDark ? const Color(0xFF282723) : const Color(0xFFEBE4D4);
-    final spineColor = isDark ? const Color(0xFF3A3832) : const Color(0xFFD5CCB8);
-    final textColor = isDark ? const Color(0xFFE2DDD1) : const Color(0xFF2E2A23);
+    final bgColor = isDark ? const Color(0xFF1A2233) : const Color(0xFFEAF0F7);
+    final spineColor = isDark ? const Color(0xFF293650) : const Color(0xFFD3DFEE);
+    final textColor = isDark ? const Color(0xFFDCE4F0) : const Color(0xFF14223B);
 
     return Container(
       color: bgColor,

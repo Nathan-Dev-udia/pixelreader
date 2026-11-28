@@ -135,38 +135,39 @@ enum ReadingTheme {
   }
 }
 
-/// Tema global do PixelReader com estética limpa e acolhedora estilo Kindle.
+/// Tema global do PixelReader em sintonia com a identidade da logo
+/// (azul-noite, ciano-petróleo e violeta suave sobre papel claro ou ardósia).
 abstract final class AppTheme {
-  static const Color _paperBg = Color(0xFFF6F3EB);
-  static const Color _paperSurface = Color(0xFFECE7DC);
-  static const Color _paperCard = Color(0xFFFBF9F4);
-  static const Color _paperText = Color(0xFF1E1D1A);
-  static const Color _paperMuted = Color(0xFF6B655C);
-  static const Color _paperAccent = Color(0xFF3A5A40);
-  static const Color _paperOutline = Color(0xFFD8D1C3);
+  static const Color _paperBg = Color(0xFFF5F7FA);
+  static const Color _paperSurface = Color(0xFFE9EEF5);
+  static const Color _paperCard = Color(0xFFFFFFFF);
+  static const Color _paperText = Color(0xFF0F1A2E);
+  static const Color _paperMuted = Color(0xFF54637A);
+  static const Color _paperAccent = Color(0xFF0E7490);
+  static const Color _paperOutline = Color(0xFFD3DCE8);
 
-  static const Color _darkBg = Color(0xFF1A1B1D);
-  static const Color _darkSurface = Color(0xFF222326);
-  static const Color _darkCard = Color(0xFF27282C);
-  static const Color _darkText = Color(0xFFDCDAD4);
-  static const Color _darkMuted = Color(0xFFA39E93);
-  static const Color _darkAccent = Color(0xFF84A98C);
-  static const Color _darkOutline = Color(0xFF32312D);
+  static const Color _darkBg = Color(0xFF121722);
+  static const Color _darkSurface = Color(0xFF182030);
+  static const Color _darkCard = Color(0xFF1E283B);
+  static const Color _darkText = Color(0xFFDCE4F0);
+  static const Color _darkMuted = Color(0xFF8FA0B8);
+  static const Color _darkAccent = Color(0xFF2DD4BF);
+  static const Color _darkOutline = Color(0xFF2A364D);
 
   static ThemeData light() {
     final colorScheme = const ColorScheme.light(
       primary: _paperAccent,
       onPrimary: Colors.white,
-      secondary: Color(0xFF6B5B45),
+      secondary: Color(0xFF6D4AC7),
       onSecondary: Colors.white,
       surface: _paperBg,
       onSurface: _paperText,
       surfaceContainerLowest: _paperCard,
-      surfaceContainerLow: Color(0xFFF2EEE4),
+      surfaceContainerLow: Color(0xFFEEF2F8),
       surfaceContainer: _paperSurface,
-      surfaceContainerHigh: Color(0xFFE5DFD1),
+      surfaceContainerHigh: Color(0xFFE1E8F2),
       outline: _paperOutline,
-      outlineVariant: Color(0xFFE4DEC9),
+      outlineVariant: Color(0xFFDEE6F0),
     );
 
     return _buildTheme(
@@ -181,17 +182,17 @@ abstract final class AppTheme {
   static ThemeData dark() {
     final colorScheme = const ColorScheme.dark(
       primary: _darkAccent,
-      onPrimary: Color(0xFF102015),
-      secondary: Color(0xFFB5A184),
-      onSecondary: Color(0xFF1D1812),
+      onPrimary: Color(0xFF061B22),
+      secondary: Color(0xFFA78BFA),
+      onSecondary: Color(0xFF170D2E),
       surface: _darkBg,
       onSurface: _darkText,
-      surfaceContainerLowest: Color(0xFF191917),
+      surfaceContainerLowest: Color(0xFF0E131D),
       surfaceContainerLow: _darkSurface,
       surfaceContainer: _darkCard,
-      surfaceContainerHigh: Color(0xFF2C2C28),
+      surfaceContainerHigh: Color(0xFF253248),
       outline: _darkOutline,
-      outlineVariant: Color(0xFF292825),
+      outlineVariant: Color(0xFF232E42),
     );
 
     return _buildTheme(
@@ -243,6 +244,24 @@ abstract final class AppTheme {
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: cardBg,
         indicatorColor: colorScheme.primary.withValues(alpha: 0.16),
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          final isSelected = states.contains(WidgetState.selected);
+          return IconThemeData(
+            color: isSelected
+                ? colorScheme.primary
+                : colorScheme.onSurface.withValues(alpha: 0.68),
+          );
+        }),
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final isSelected = states.contains(WidgetState.selected);
+          return TextStyle(
+            fontSize: 12,
+            fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+            color: isSelected
+                ? colorScheme.primary
+                : colorScheme.onSurface.withValues(alpha: 0.72),
+          );
+        }),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         height: 68,
       ),

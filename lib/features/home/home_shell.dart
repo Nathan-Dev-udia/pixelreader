@@ -1,12 +1,20 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../controllers/library_controller.dart';
 import '../../controllers/settings_controller.dart';
+import '../../core/services/app_update_service.dart';
 import '../folders/folders_screen.dart';
 import '../library/library_screen.dart';
 import '../settings/settings_screen.dart';
+import '../update/app_update_dialog.dart';
+import '../wishlist/wishlist_screen.dart';
+import 'reading_now_screen.dart';
 
-/// Estrutura principal de navegação em 3 abas: Biblioteca, Pastas e Ajustes.
+/// Estrutura principal de navegação em 4 abas:
+/// Início, Biblioteca, Quero ler (Lista de desejos) e Ajustes.
 class HomeShell extends StatefulWidget {
   const HomeShell({
     super.key,
@@ -22,18 +30,71 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
+  final AppUpdateService _updateService = AppUpdateService();
   int _selectedIndex = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkAppUpdatesOnStartup();
+    });
+  }
+
+  Future<void> _checkAppUpdatesOnStartup() async {
+    if (kIsWeb || !Platform.isAndroid || !mounted) return;
+    try {
+      final whatsNew = await _updateService.consumeWhatsNewIfUpdated();
+      if (!mounted) return;
+      if (whatsNew != null) {
+        await showDialog<void>(
+          context: context,
+          builder: (context) => WhatsNewDialog(info: whatsNew),
+        );
+        return;
+      }
+
+      final update = await _updateService.checkForUpdate();
+      if (!mounted || !update.hasUpdate) return;
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => AppUpdateDialog(
+          updateInfo: update,
+          updateService: _updateService,
+        ),
+      );
+    } catch (_) {
+      // Verificação silenciosa em segundo plano na inicialização.
+    }
+  }
+
+  void _openFoldersScreen() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (context) => FoldersScreen(
+          settingsController: widget.settingsController,
+          libraryController: widget.libraryController,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final pages = <Widget>[
+      ReadingNowScreen(
+        settingsController: widget.settingsController,
+        libraryController: widget.libraryController,
+        onOpenLibraryTab: () => setState(() => _selectedIndex = 1),
+        onOpenFolders: _openFoldersScreen,
+      ),
       LibraryScreen(
         settingsController: widget.settingsController,
         libraryController: widget.libraryController,
-        onOpenFoldersTab: () => setState(() => _selectedIndex = 1),
+        onOpenFoldersTab: _openFoldersScreen,
       ),
-      FoldersScreen(
-        settingsController: widget.settingsController,
+      WishlistScreen(
         libraryController: widget.libraryController,
       ),
       SettingsScreen(
@@ -54,14 +115,19 @@ class _HomeShellState extends State<HomeShell> {
         },
         destinations: const <NavigationDestination>[
           NavigationDestination(
-            icon: Icon(Icons.menu_book_outlined),
-            selectedIcon: Icon(Icons.menu_book_rounded),
+            icon: Icon(Icons.auto_stories_outlined),
+            selectedIcon: Icon(Icons.auto_stories_rounded),
+            label: 'Início',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.library_books_outlined),
+            selectedIcon: Icon(Icons.library_books_rounded),
             label: 'Biblioteca',
           ),
           NavigationDestination(
-            icon: Icon(Icons.folder_outlined),
-            selectedIcon: Icon(Icons.folder_rounded),
-            label: 'Pastas',
+            icon: Icon(Icons.favorite_outline_rounded),
+            selectedIcon: Icon(Icons.favorite_rounded),
+            label: 'Quero ler',
           ),
           NavigationDestination(
             icon: Icon(Icons.tune_outlined),

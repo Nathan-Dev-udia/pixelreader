@@ -7,6 +7,7 @@ import '../../core/theme/app_theme.dart';
 import '../../models/book.dart';
 import '../reader/epub_reader_screen.dart';
 import '../reader/reader_screen.dart';
+import '../shelves/shelves_screen.dart';
 import 'book_details_screen.dart';
 import 'widgets/book_cover.dart';
 
@@ -27,11 +28,23 @@ class LibraryScreen extends StatefulWidget {
   State<LibraryScreen> createState() => _LibraryScreenState();
 }
 
-class _LibraryScreenState extends State<LibraryScreen> {
+class _LibraryScreenState extends State<LibraryScreen>
+    with SingleTickerProviderStateMixin {
   final TextEditingController _searchController = TextEditingController();
+  late final TabController _tabController;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 2, vsync: this);
+    _tabController.addListener(() {
+      if (mounted) setState(() {});
+    });
+  }
 
   @override
   void dispose() {
+    _tabController.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -106,9 +119,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 leading: const Icon(Icons.info_outline_rounded),
                 title: const Text('Ver detalhes'),
                 subtitle: const Text(
-                  'Sinopse, autor, avaliações e capas alternativas',
+                  'Sinopse, autor, gênero, avaliações e capas alternativas',
                 ),
                 onTap: () => Navigator.of(context).pop('details'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.collections_bookmark_outlined),
+                title: const Text('Prateleiras'),
+                subtitle: const Text('Adicionar ou remover de listas/pastas'),
+                onTap: () => Navigator.of(context).pop('shelves'),
               ),
               ListTile(
                 leading: Icon(
@@ -134,6 +153,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await _openBook(book);
       case 'details':
         await _openBookDetails(book);
+      case 'shelves':
+        await showBookShelvesSheet(
+          context: context,
+          book: book,
+          libraryController: widget.libraryController,
+        );
       case 'favorite':
         await widget.libraryController.toggleFavorite(book);
     }
@@ -173,14 +198,125 @@ class _LibraryScreenState extends State<LibraryScreen> {
         final library = widget.libraryController;
         final settings = widget.settingsController;
         final books = library.visibleBooks;
-        final continueBook = library.continueReadingBook;
-        final showContinueCard = continueBook != null &&
-            library.searchQuery.trim().isEmpty &&
-            !library.favoritesOnly;
+
+        final booksTab = library.isLoading
+            ? const Center(child: CircularProgressIndicator())
+            : !settings.hasSourcesConfigured && library.allBooks.isEmpty
+                ? _EmptySetupState(
+                    onPickFolder: _pickFolderDirectly,
+                    onScanAll: _enableScanAllStorage,
+                  )
+                : RefreshIndicator(
+                    onRefresh: library.refreshLibrary,
+                    child: CustomScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      slivers: <Widget>[
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                _SearchBar(
+                                  controller: _searchController,
+                                  onChanged: library.setSearchQuery,
+                                ),
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: <Widget>[
+                                    FilterChip(
+                                      selected: !library.favoritesOnly,
+                                      label: Text(
+                                        'Todos (${library.allBooks.length})',
+                                      ),
+                                      onSelected: (_) =>
+                                          library.setFavoritesOnly(false),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    FilterChip(
+                                      selected: library.favoritesOnly,
+                                      label: const Text('Favoritos'),
+                                      avatar: const Icon(
+                                        Icons.bookmark_outline_rounded,
+                                        size: 16,
+                                      ),
+                                      onSelected: (_) => library
+                                          .setFavoritesOnly(!library.favoritesOnly),
+                                    ),
+                                  ],
+                                ),
+                                if (library.lastError != null) ...<Widget>[
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    library.lastError!,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: colorScheme.error,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (books.isEmpty)
+                          SliverFillRemaining(
+                            hasScrollBody: false,
+                            child: Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Icon(
+                                      Icons.menu_book_outlined,
+                                      size: 42,
+                                      color: colorScheme.primary
+                                          .withValues(alpha: 0.7),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      library.favoritesOnly
+                                          ? 'Nenhum livro favoritado ainda'
+                                          : 'Nenhum documento encontrado aqui',
+                                      style: theme.textTheme.titleMedium,
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      library.favoritesOnly
+                                          ? 'Marque seus livros preferidos para encontrá-los rápido.'
+                                          : 'Puxe para atualizar ou verifique as pastas configuradas.',
+                                      style: theme.textTheme.bodySmall,
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    if (!library.favoritesOnly) ...<Widget>[
+                                      const SizedBox(height: 14),
+                                      OutlinedButton.icon(
+                                        onPressed: widget.onOpenFoldersTab,
+                                        icon: const Icon(
+                                          Icons.folder_open_rounded,
+                                        ),
+                                        label: const Text('Gerenciar pastas'),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                          )
+                        else
+                          _buildBooksSliver(
+                            books: books,
+                            viewMode: settings.libraryViewMode,
+                            library: library,
+                          ),
+                      ],
+                    ),
+                  );
 
         return Scaffold(
           appBar: AppBar(
-            title: const Text('PixelReader'),
+            title: const Text('Biblioteca'),
             actions: <Widget>[
               if (library.isScanning)
                 const Padding(
@@ -191,192 +327,79 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   ),
                 ),
-              PopupMenuButton<LibrarySortOrder>(
-                tooltip: 'Ordenar por',
-                icon: const Icon(Icons.sort_rounded),
-                initialValue: library.sortOrder,
-                onSelected: library.setSortOrder,
-                itemBuilder: (context) => LibrarySortOrder.values
-                    .map(
-                      (order) => PopupMenuItem<LibrarySortOrder>(
-                        value: order,
-                        child: Row(
-                          children: <Widget>[
-                            if (library.sortOrder == order)
-                              const Icon(Icons.check_rounded, size: 18)
-                            else
-                              const SizedBox(width: 18),
-                            const SizedBox(width: 8),
-                            Text(order.label),
-                          ],
+              if (_tabController.index == 0) ...<Widget>[
+                PopupMenuButton<LibrarySortOrder>(
+                  tooltip: 'Ordenar por',
+                  icon: const Icon(Icons.sort_rounded),
+                  initialValue: library.sortOrder,
+                  onSelected: library.setSortOrder,
+                  itemBuilder: (context) => LibrarySortOrder.values
+                      .map(
+                        (order) => PopupMenuItem<LibrarySortOrder>(
+                          value: order,
+                          child: Row(
+                            children: <Widget>[
+                              if (library.sortOrder == order)
+                                const Icon(Icons.check_rounded, size: 18)
+                              else
+                                const SizedBox(width: 18),
+                              const SizedBox(width: 8),
+                              Text(order.label),
+                            ],
+                          ),
                         ),
-                      ),
-                    )
-                    .toList(growable: false),
-              ),
-              PopupMenuButton<LibraryViewMode>(
-                tooltip: 'Modo de visualização',
-                icon: Icon(
-                  switch (settings.libraryViewMode) {
-                    LibraryViewMode.grid => Icons.grid_view_rounded,
-                    LibraryViewMode.compactList => Icons.view_headline_rounded,
-                    LibraryViewMode.detailedList => Icons.view_agenda_outlined,
-                  },
+                      )
+                      .toList(growable: false),
                 ),
-                initialValue: settings.libraryViewMode,
-                onSelected: settings.setLibraryViewMode,
-                itemBuilder: (context) => LibraryViewMode.values
-                    .map(
-                      (mode) => PopupMenuItem<LibraryViewMode>(
-                        value: mode,
-                        child: Row(
-                          children: <Widget>[
-                            if (settings.libraryViewMode == mode)
-                              const Icon(Icons.check_rounded, size: 18)
-                            else
-                              const SizedBox(width: 18),
-                            const SizedBox(width: 8),
-                            Text(mode.label),
-                          ],
+                PopupMenuButton<LibraryViewMode>(
+                  tooltip: 'Modo de visualização',
+                  icon: Icon(
+                    switch (settings.libraryViewMode) {
+                      LibraryViewMode.grid => Icons.grid_view_rounded,
+                      LibraryViewMode.compactList => Icons.view_headline_rounded,
+                      LibraryViewMode.detailedList => Icons.view_agenda_outlined,
+                    },
+                  ),
+                  initialValue: settings.libraryViewMode,
+                  onSelected: settings.setLibraryViewMode,
+                  itemBuilder: (context) => LibraryViewMode.values
+                      .map(
+                        (mode) => PopupMenuItem<LibraryViewMode>(
+                          value: mode,
+                          child: Row(
+                            children: <Widget>[
+                              if (settings.libraryViewMode == mode)
+                                const Icon(Icons.check_rounded, size: 18)
+                              else
+                                const SizedBox(width: 18),
+                              const SizedBox(width: 8),
+                              Text(mode.label),
+                            ],
+                          ),
                         ),
-                      ),
-                    )
-                    .toList(growable: false),
+                      )
+                      .toList(growable: false),
+                ),
+              ],
+            ],
+            bottom: TabBar(
+              controller: _tabController,
+              tabs: const <Widget>[
+                Tab(text: 'Livros'),
+                Tab(text: 'Prateleiras'),
+              ],
+            ),
+          ),
+          body: TabBarView(
+            controller: _tabController,
+            children: <Widget>[
+              booksTab,
+              ShelvesTabContent(
+                settingsController: settings,
+                libraryController: library,
               ),
             ],
           ),
-          body: library.isLoading
-              ? const Center(child: CircularProgressIndicator())
-              : !settings.hasSourcesConfigured && library.allBooks.isEmpty
-                  ? _EmptySetupState(
-                      onPickFolder: _pickFolderDirectly,
-                      onScanAll: _enableScanAllStorage,
-                    )
-                  : RefreshIndicator(
-                      onRefresh: library.refreshLibrary,
-                      child: CustomScrollView(
-                        physics: const AlwaysScrollableScrollPhysics(),
-                        slivers: <Widget>[
-                          SliverToBoxAdapter(
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  _SearchBar(
-                                    controller: _searchController,
-                                    onChanged: library.setSearchQuery,
-                                  ),
-                                  const SizedBox(height: 10),
-                                  Row(
-                                    children: <Widget>[
-                                      FilterChip(
-                                        selected: !library.favoritesOnly,
-                                        label: Text(
-                                          'Todos (${library.allBooks.length})',
-                                        ),
-                                        onSelected: (_) =>
-                                            library.setFavoritesOnly(false),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      FilterChip(
-                                        selected: library.favoritesOnly,
-                                        label: const Text('Favoritos'),
-                                        avatar: const Icon(
-                                          Icons.bookmark_outline_rounded,
-                                          size: 16,
-                                        ),
-                                        onSelected: (_) => library
-                                            .setFavoritesOnly(!library.favoritesOnly),
-                                      ),
-                                    ],
-                                  ),
-                                  if (library.lastError != null) ...<Widget>[
-                                    const SizedBox(height: 10),
-                                    Text(
-                                      library.lastError!,
-                                      style: theme.textTheme.bodySmall?.copyWith(
-                                        color: colorScheme.error,
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ),
-                          if (showContinueCard)
-                            SliverToBoxAdapter(
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                                child: _ContinueReadingCard(
-                                  book: continueBook,
-                                  onTap: () => _openBook(continueBook),
-                                  onLongPress: () =>
-                                      _showBookActionsSheet(continueBook),
-                                  onCoverResolved: (coverPath) {
-                                    library.updateCoverPath(
-                                      path: continueBook.path,
-                                      coverPath: coverPath,
-                                    );
-                                  },
-                                ),
-                              ),
-                            ),
-                          if (books.isEmpty)
-                            SliverFillRemaining(
-                              hasScrollBody: false,
-                              child: Center(
-                                child: Padding(
-                                  padding: const EdgeInsets.all(24),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: <Widget>[
-                                      Icon(
-                                        Icons.menu_book_outlined,
-                                        size: 42,
-                                        color: colorScheme.primary
-                                            .withValues(alpha: 0.7),
-                                      ),
-                                      const SizedBox(height: 12),
-                                      Text(
-                                        library.favoritesOnly
-                                            ? 'Nenhum livro favoritado ainda'
-                                            : 'Nenhum PDF encontrado aqui',
-                                        style: theme.textTheme.titleMedium,
-                                        textAlign: TextAlign.center,
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        library.favoritesOnly
-                                            ? 'Marque seus livros preferidos para encontrá-los rápido.'
-                                            : 'Puxe para atualizar ou verifique as pastas configuradas.',
-                                        style: theme.textTheme.bodySmall,
-                                        textAlign: TextAlign.center,
-                                      ),
-                                      if (!library.favoritesOnly) ...<Widget>[
-                                        const SizedBox(height: 14),
-                                        OutlinedButton.icon(
-                                          onPressed: widget.onOpenFoldersTab,
-                                          icon: const Icon(
-                                            Icons.folder_open_rounded,
-                                          ),
-                                          label: const Text('Gerenciar pastas'),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            )
-                          else
-                            _buildBooksSliver(
-                              books: books,
-                              viewMode: settings.libraryViewMode,
-                              library: library,
-                            ),
-                        ],
-                      ),
-                    ),
         );
       },
     );
@@ -540,17 +563,25 @@ class _EmptySetupState extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Container(
-                width: 72,
-                height: 72,
+              DecoratedBox(
                 decoration: BoxDecoration(
-                  color: colorScheme.primary.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(20),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: colorScheme.primary.withValues(alpha: 0.18),
+                      blurRadius: 16,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
                 ),
-                child: Icon(
-                  Icons.auto_stories_rounded,
-                  size: 36,
-                  color: colorScheme.primary,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: Image.asset(
+                    'assets/images/app_logo.png',
+                    width: 84,
+                    height: 84,
+                    fit: BoxFit.cover,
+                  ),
                 ),
               ),
               const SizedBox(height: 20),
@@ -585,105 +616,6 @@ class _EmptySetupState extends StatelessWidget {
                   icon: const Icon(Icons.storage_rounded),
                   label: const Text('Ler todos os documentos'),
                 ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ContinueReadingCard extends StatelessWidget {
-  const _ContinueReadingCard({
-    required this.book,
-    required this.onTap,
-    required this.onLongPress,
-    required this.onCoverResolved,
-  });
-
-  final Book book;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
-  final ValueChanged<String> onCoverResolved;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-    final unit = book.format == BookFormat.epub ? 'Capítulo' : 'Página';
-    final pageText = book.pageCount > 0
-        ? '$unit ${book.currentPage} de ${book.pageCount} (${book.progressPercent}%)'
-        : '$unit ${book.currentPage}';
-
-    return Card(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            children: <Widget>[
-              SizedBox(
-                width: 66,
-                height: 94,
-                child: BookCover(
-                  book: book,
-                  onCoverResolved: onCoverResolved,
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      'CONTINUAR LENDO',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: colorScheme.primary,
-                        letterSpacing: 1.0,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      book.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontFamily: 'serif',
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    if (book.author != null &&
-                        book.author!.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 2),
-                      Text(
-                        book.author!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ],
-                    const SizedBox(height: 6),
-                    Text(pageText, style: theme.textTheme.bodySmall),
-                    const SizedBox(height: 8),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: book.pageCount > 0 ? book.progress : null,
-                        minHeight: 4,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              Icon(
-                Icons.arrow_forward_ios_rounded,
-                size: 16,
-                color: colorScheme.onSurface.withValues(alpha: 0.5),
               ),
             ],
           ),
@@ -767,7 +699,7 @@ class _BookGridTile extends StatelessWidget {
             ),
             const SizedBox(height: 2),
             Text(
-              '${book.progressPercent}% • ${book.folderName}',
+              '${book.progressPercent}% • lido',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),

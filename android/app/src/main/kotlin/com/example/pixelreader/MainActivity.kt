@@ -1,5 +1,147 @@
 package com.example.pixelreader
 
+import android.content.ClipData
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.util.concurrent.Executors
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+    companion object {
+        private const val UPDATER_CHANNEL = "com.example.pixelreader/updater"
+        private const val REQ_INSTALL_PERMISSION = 4203
+    }
+
+    private val executor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingInstallResult: MethodChannel.Result? = null
+    private var pendingInstallApkPath: String? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATER_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "installApk" -> {
+                        val filePath = call.argument<String>("filePath")
+                        if (filePath.isNullOrBlank()) {
+                            result.error("INVALID_ARGS", "filePath is required.", null)
+                        } else {
+                            installApk(filePath, result)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun installApk(filePath: String, result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !packageManager.canRequestPackageInstalls()
+        ) {
+            pendingInstallResult?.success(false)
+            pendingInstallResult = result
+            pendingInstallApkPath = filePath
+            try {
+                val settingsIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName"),
+                )
+                startActivityForResult(settingsIntent, REQ_INSTALL_PERMISSION)
+            } catch (t: Throwable) {
+                pendingInstallResult = null
+                pendingInstallApkPath = null
+                result.error(
+                    "INSTALL_PERMISSION_ERROR",
+                    t.message ?: "Unable to open unknown app sources settings.",
+                    null,
+                )
+            }
+            return
+        }
+        launchApkAsync(filePath, result)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_INSTALL_PERMISSION) return
+
+        val pendingResult = pendingInstallResult ?: return
+        val apkPath = pendingInstallApkPath
+        pendingInstallResult = null
+        pendingInstallApkPath = null
+
+        val allowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            packageManager.canRequestPackageInstalls()
+        if (allowed && !apkPath.isNullOrBlank()) {
+            launchApkAsync(apkPath, pendingResult)
+        } else {
+            pendingResult.success(false)
+        }
+    }
+
+    private fun launchApkAsync(filePath: String, result: MethodChannel.Result) {
+        executor.execute {
+            try {
+                val launched = launchApkInstallerIntent(filePath)
+                mainHandler.post { result.success(launched) }
+            } catch (t: Throwable) {
+                mainHandler.post {
+                    result.error(
+                        "INSTALL_APK_ERROR",
+                        t.message ?: "Failed to launch APK installer.",
+                        null,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun launchApkInstallerIntent(filePath: String): Boolean {
+        val source = File(filePath)
+        if (!source.exists() || !source.isFile) {
+            throw IllegalArgumentException("APK file not found: $filePath")
+        }
+
+        val canonicalCache = cacheDir.canonicalFile
+        val canonicalFiles = filesDir.canonicalFile
+        val canonicalSource = source.canonicalFile
+        val shareableFile = if (
+            canonicalSource.path.startsWith(canonicalCache.path + File.separator) ||
+            canonicalSource.path.startsWith(canonicalFiles.path + File.separator)
+        ) {
+            canonicalSource
+        } else {
+            val updatesDir = File(canonicalCache, "updates").apply { mkdirs() }
+            val staged = File(updatesDir, canonicalSource.name.ifBlank { "pixelreader_update.apk" })
+            canonicalSource.copyTo(staged, overwrite = true)
+            staged
+        }
+
+        val authority = "$packageName.fileprovider"
+        val contentUri = FileProvider.getUriForFile(this, authority, shareableFile)
+        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(contentUri, "application/vnd.android.package-archive")
+            clipData = ClipData.newRawUri("APK Update", contentUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+        }
+        mainHandler.post {
+            startActivity(installIntent)
+        }
+        return true
+    }
+
+    override fun onDestroy() {
+        executor.shutdown()
+        super.onDestroy()
+    }
+}

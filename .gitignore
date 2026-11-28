@@ -43,3 +43,11 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Local reference assets (never commit)
+arqu/
+
+# Android release signing secrets
+android/key.properties
+android/app/*.jks
+android/app/*.keystore

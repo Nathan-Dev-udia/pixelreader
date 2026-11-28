@@ -21,6 +21,7 @@ class Book {
     this.customCoverPath,
     this.author,
     this.synopsis,
+    this.genre,
     this.publishedYear,
     this.rating,
     this.ratingsCount,
@@ -41,10 +42,21 @@ class Book {
   final String? customCoverPath;
   final String? author;
   final String? synopsis;
+  final String? genre;
   final int? publishedYear;
   final double? rating;
   final int? ratingsCount;
   final bool isFavorite;
+
+  /// Indica se o livro possui metadados ou capa alternativa salvos.
+  bool get hasCustomMetadata {
+    return (author != null && author!.isNotEmpty) ||
+        (synopsis != null && synopsis!.isNotEmpty) ||
+        (genre != null && genre!.isNotEmpty) ||
+        publishedYear != null ||
+        rating != null ||
+        (customCoverPath != null && customCoverPath!.isNotEmpty);
+  }
 
   /// Caminho da capa priorizando a capa alternativa escolhida pelo usuário.
   String? get effectiveCoverPath {
@@ -114,9 +126,11 @@ class Book {
     bool clearCustomCoverPath = false,
     String? author,
     String? synopsis,
+    String? genre,
     int? publishedYear,
     double? rating,
     int? ratingsCount,
+    bool clearMetadata = false,
     bool? isFavorite,
   }) {
     return Book(
@@ -131,14 +145,16 @@ class Book {
       chapterProgress: chapterProgress ?? this.chapterProgress,
       lastReadAt: clearLastReadAt ? null : (lastReadAt ?? this.lastReadAt),
       coverPath: clearCoverPath ? null : (coverPath ?? this.coverPath),
-      customCoverPath: clearCustomCoverPath
+      customCoverPath: (clearCustomCoverPath || clearMetadata)
           ? null
           : (customCoverPath ?? this.customCoverPath),
-      author: author ?? this.author,
-      synopsis: synopsis ?? this.synopsis,
-      publishedYear: publishedYear ?? this.publishedYear,
-      rating: rating ?? this.rating,
-      ratingsCount: ratingsCount ?? this.ratingsCount,
+      author: clearMetadata ? null : (author ?? this.author),
+      synopsis: clearMetadata ? null : (synopsis ?? this.synopsis),
+      genre: clearMetadata ? null : (genre ?? this.genre),
+      publishedYear:
+          clearMetadata ? null : (publishedYear ?? this.publishedYear),
+      rating: clearMetadata ? null : (rating ?? this.rating),
+      ratingsCount: clearMetadata ? null : (ratingsCount ?? this.ratingsCount),
       isFavorite: isFavorite ?? this.isFavorite,
     );
   }
@@ -159,6 +175,7 @@ class Book {
       'custom_cover_path': customCoverPath,
       'author': author,
       'synopsis': synopsis,
+      'genre': genre,
       'published_year': publishedYear,
       'rating': rating,
       'ratings_count': ratingsCount,
@@ -182,6 +199,7 @@ class Book {
       customCoverPath: map['custom_cover_path'] as String?,
       author: map['author'] as String?,
       synopsis: map['synopsis'] as String?,
+      genre: map['genre'] as String?,
       publishedYear: (map['published_year'] as num?)?.toInt(),
       rating: (map['rating'] as num?)?.toDouble(),
       ratingsCount: (map['ratings_count'] as num?)?.toInt(),

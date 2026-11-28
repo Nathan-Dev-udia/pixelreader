@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:pixelreader/app.dart';
 import 'package:pixelreader/controllers/library_controller.dart';
 import 'package:pixelreader/controllers/settings_controller.dart';
+import 'package:pixelreader/core/services/app_update_service.dart';
 import 'package:pixelreader/core/services/book_metadata_service.dart';
 import 'package:pixelreader/core/services/epub_parser.dart';
 import 'package:pixelreader/core/services/settings_service.dart';
@@ -22,8 +23,11 @@ import 'package:pixelreader/features/reader/jump_history.dart';
 import 'package:pixelreader/features/reader/pdf_reflow_formatter.dart';
 import 'package:pixelreader/features/reader/reader_screen.dart';
 import 'package:pixelreader/features/reader/widgets/reader_orientation_sheet.dart';
+import 'package:pixelreader/features/update/app_update_dialog.dart';
 import 'package:pixelreader/models/book.dart';
 import 'package:pixelreader/models/reader_typography.dart';
+import 'package:pixelreader/models/shelf.dart';
+import 'package:pixelreader/models/wishlist_item.dart';
 
 class _MemoryLibraryController extends LibraryController {
   _MemoryLibraryController({required super.settings});
@@ -31,6 +35,7 @@ class _MemoryLibraryController extends LibraryController {
   int? lastSavedPage;
   int? lastSavedPageCount;
   double? lastSavedChapterProgress;
+  String? lastClearedMetadataPath;
 
   @override
   Future<void> updateReadingProgress({
@@ -42,6 +47,26 @@ class _MemoryLibraryController extends LibraryController {
     lastSavedPage = currentPage;
     lastSavedPageCount = pageCount;
     lastSavedChapterProgress = chapterProgress;
+  }
+
+  @override
+  Future<void> updateBookMetadata({
+    required String path,
+    required String title,
+    String? author,
+    String? synopsis,
+    String? genre,
+    int? publishedYear,
+    double? rating,
+    int? ratingsCount,
+  }) async {}
+
+  @override
+  Future<void> clearBookMetadata({
+    required String path,
+    required String defaultTitle,
+  }) async {
+    lastClearedMetadataPath = path;
   }
 }
 
@@ -82,6 +107,7 @@ void main() {
         customCoverPath: '/tmp/custom_cover.jpg',
         author: 'Rick Riordan',
         synopsis: 'Uma aventura mitológica.',
+        genre: 'Fantasia, Mitologia',
         publishedYear: 2005,
         rating: 4.8,
         ratingsCount: 320,
@@ -100,10 +126,57 @@ void main() {
       expect(restored.effectiveCoverPath, '/tmp/custom_cover.jpg');
       expect(restored.author, 'Rick Riordan');
       expect(restored.synopsis, 'Uma aventura mitológica.');
+      expect(restored.genre, 'Fantasia, Mitologia');
       expect(restored.publishedYear, 2005);
       expect(restored.rating, closeTo(4.8, 0.001));
       expect(restored.ratingsCount, 320);
       expect(restored.isFavorite, isTrue);
+      expect(restored.hasCustomMetadata, isTrue);
+
+      final cleared = restored.copyWith(title: 'Manual', clearMetadata: true);
+      expect(cleared.hasCustomMetadata, isFalse);
+      expect(cleared.author, isNull);
+      expect(cleared.genre, isNull);
+      expect(cleared.customCoverPath, isNull);
+    });
+
+    test('Shelf serializes to and from SQLite map', () {
+      const shelf = Shelf(id: 3, name: 'Fantasia', createdAt: 1700000000000);
+      final restored = Shelf.fromMap(shelf.toMap());
+      expect(restored.id, 3);
+      expect(restored.name, 'Fantasia');
+      expect(restored.createdAt, 1700000000000);
+    });
+
+    test('WishlistItem and WishlistFolder serialize to and from SQLite map', () {
+      const item = WishlistItem(
+        id: 11,
+        title: 'A Guerra dos Furacões',
+        author: 'Thea Guanzon',
+        synopsis: 'Fantasia épica.',
+        genre: 'Fantasia, Romance',
+        publishedYear: 2024,
+        rating: 4.8,
+        ratingsCount: 150,
+        coverUrl: 'https://example.com/cover.jpg',
+        source: 'Apple Books',
+        isFavorite: true,
+        addedAt: 1700000000000,
+      );
+      final restoredItem = WishlistItem.fromMap(item.toMap());
+      expect(restoredItem.id, 11);
+      expect(restoredItem.title, 'A Guerra dos Furacões');
+      expect(restoredItem.genre, 'Fantasia, Romance');
+      expect(restoredItem.isFavorite, isTrue);
+
+      const folder = WishlistFolder(
+        id: 2,
+        name: 'Próximas compras',
+        createdAt: 1700000000000,
+      );
+      final restoredFolder = WishlistFolder.fromMap(folder.toMap());
+      expect(restoredFolder.id, 2);
+      expect(restoredFolder.name, 'Próximas compras');
     });
   });
 
@@ -157,13 +230,25 @@ void main() {
       ),
     );
 
-    expect(find.text('PixelReader'), findsOneWidget);
+    expect(find.text('Lendo agora'), findsOneWidget);
+    expect(find.text('Início'), findsOneWidget);
     expect(find.text('Biblioteca'), findsOneWidget);
-    expect(find.text('Pastas'), findsOneWidget);
+    expect(find.text('Quero ler'), findsOneWidget);
     expect(find.text('Ajustes'), findsOneWidget);
+
+    await tester.tap(find.text('Biblioteca'));
+    await tester.pump();
+    expect(find.text('Livros'), findsAtLeastNWidgets(1));
+    expect(find.text('Prateleiras'), findsOneWidget);
+
+    await tester.tap(find.text('Quero ler'));
+    await tester.pump();
+    expect(find.text('Lista de desejos'), findsOneWidget);
+    expect(find.text('Pastas'), findsOneWidget);
 
     await tester.tap(find.text('Ajustes'));
     await tester.pump();
+    expect(find.text('Pastas de leitura'), findsOneWidget);
     expect(find.text('Aparência da interface'), findsOneWidget);
   });
 
@@ -660,6 +745,7 @@ void main() {
             "description": "<b>Fantasia</b> best-se\u00ADller<br /><br />Um romance arrebatador &amp; intenso.",
             "averageUserRating": 4.8,
             "userRatingCount": 320,
+            "genres": ["Fantasia", "Livros", "Romance"],
             "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/book/100x100bb.jpg"
           }
         ]
@@ -670,6 +756,7 @@ void main() {
       expect(results.first.title, 'A guerra dos furacões');
       expect(results.first.source, 'Apple Books');
       expect(results.first.author, 'Thea Guanzon');
+      expect(results.first.genre, 'Fantasia, Romance');
       expect(results.first.publishedYear, 2024);
       expect(results.first.rating, closeTo(4.8, 0.001));
       expect(results.first.ratingsCount, 320);
@@ -681,6 +768,28 @@ void main() {
       expect(
         results.first.coverUrl,
         'https://is1-ssl.mzstatic.com/image/thumb/book/600x600bb.jpg',
+      );
+    });
+
+    test('parseAppleBooksResponse translates English genres to Portuguese and deduplicates', () {
+      const jsonStr = '''{
+        "results": [
+          {
+            "trackName": "O Ladrão de Raios",
+            "artistName": "Rick Riordan",
+            "genres": ["Fiction for Young Adults", "Young Adult", "Fiction & Literature"]
+          }
+        ]
+      }''';
+
+      final results = parseAppleBooksResponse(jsonStr, language: 'pt');
+      expect(results.length, 1);
+      expect(results.first.genre, 'Ficção juvenil');
+      expect(
+        localizeGenresToPortuguese(
+          'Fiction for Young Adults, Young Adult, Fiction & Literature',
+        ),
+        'Ficção juvenil',
       );
     });
 
@@ -967,6 +1076,7 @@ void main() {
         fileSize: 3500000,
         modifiedAt: 1700000000000,
         author: 'Rick Riordan',
+        genre: 'Fantasia, Mitologia',
         publishedYear: 2010,
         rating: 4.6,
         ratingsCount: 210,
@@ -986,10 +1096,107 @@ void main() {
 
       expect(find.text('A Pirâmide Vermelha'), findsAtLeastNWidgets(1));
       expect(find.text('Rick Riordan'), findsOneWidget);
+      expect(find.text('Fantasia, Mitologia'), findsOneWidget);
       expect(find.text('2010'), findsOneWidget);
       expect(find.text('4.6 (210)'), findsOneWidget);
       expect(find.text('Buscar metadados'), findsOneWidget);
       expect(find.text('Capas alternativas'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Excluir metadados'),
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Excluir metadados'), findsOneWidget);
+    });
+  });
+
+  group('GitHub App Updater', () {
+    test('parseBuildNumberFromTag extracts numeric CI build number', () {
+      expect(AppUpdateService.parseBuildNumberFromTag('v1.0.14'), 14);
+      expect(AppUpdateService.parseBuildNumberFromTag('1.0.4+9'), 9);
+      expect(AppUpdateService.parseBuildNumberFromTag(''), isNull);
+    });
+
+    test('parseReleasePayload detects newer build and picks arm64 APK', () {
+      final info = AppUpdateService.parseReleasePayload(
+        <String, dynamic>{
+          'tag_name': 'v1.0.12',
+          'name': 'PixelReader v1.0.12 (Android arm64)',
+          'body': '- Novo leitor híbrido\n- Lista de desejos',
+          'assets': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'name': 'PixelReader-universal.apk',
+              'browser_download_url': 'https://example.com/universal.apk',
+              'size': 20000000,
+            },
+            <String, dynamic>{
+              'name': 'PixelReader-arm64.apk',
+              'browser_download_url': 'https://example.com/PixelReader-arm64.apk',
+              'size': 15000000,
+            },
+          ],
+        },
+        currentVersion: '1.0.0+1',
+        currentBuildNumber: 1,
+      );
+
+      expect(info.hasUpdate, isTrue);
+      expect(info.latestTag, 'v1.0.12');
+      expect(info.latestBuildNumber, 12);
+      expect(info.assetName, 'PixelReader-arm64.apk');
+      expect(
+        info.downloadUrl,
+        'https://example.com/PixelReader-arm64.apk',
+      );
+      expect(info.releaseNotes, contains('Lista de desejos'));
+    });
+
+    testWidgets('AppUpdateDialog and WhatsNewDialog render release notes cleanly', (tester) async {
+      const updateInfo = AppUpdateInfo(
+        currentVersion: '1.0.0+1',
+        currentBuildNumber: 1,
+        latestTag: 'v1.0.5',
+        latestBuildNumber: 5,
+        releaseName: 'PixelReader v1.0.5',
+        releaseNotes: '- Suporte a prateleiras\n- Lista de desejos',
+        downloadUrl: 'https://example.com/PixelReader-arm64.apk',
+        assetName: 'PixelReader-arm64.apk',
+        assetSizeBytes: 12000000,
+        hasUpdate: true,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AppUpdateDialog(
+              updateInfo: updateInfo,
+              updateService: AppUpdateService(),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Nova atualização'), findsOneWidget);
+      expect(find.text('Atualizar agora'), findsOneWidget);
+      expect(find.textContaining('Lista de desejos'), findsOneWidget);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: WhatsNewDialog(
+              info: WhatsNewInfo(
+                versionLabel: 'v1.0.5',
+                releaseName: 'PixelReader v1.0.5',
+                releaseNotes: '- Melhorias no leitor EPUB',
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Novidades da atualização'), findsOneWidget);
+      expect(find.text('O que há de novo'), findsOneWidget);
+      expect(find.text('- Melhorias no leitor EPUB'), findsOneWidget);
+      expect(find.text('Começar a ler'), findsOneWidget);
     });
   });
 }
