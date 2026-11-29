@@ -15,6 +15,8 @@ import 'package:pixelreader/core/services/app_update_service.dart';
 import 'package:pixelreader/core/services/book_metadata_service.dart';
 import 'package:pixelreader/core/services/epub_parser.dart';
 import 'package:pixelreader/core/services/settings_service.dart';
+import 'package:pixelreader/core/services/tts_service.dart';
+import 'package:pixelreader/core/services/tts_text_chunker.dart';
 import 'package:pixelreader/core/theme/app_theme.dart';
 import 'package:pixelreader/features/library/book_details_screen.dart';
 import 'package:pixelreader/features/reader/epub_paginator.dart';
@@ -1218,6 +1220,89 @@ void main() {
       expect(find.text('O que há de novo'), findsOneWidget);
       expect(find.text('- Melhorias no leitor EPUB'), findsOneWidget);
       expect(find.text('Começar a ler'), findsOneWidget);
+    });
+  });
+
+  group('TTS (leitura por voz)', () {
+    test('splitTextIntoTtsChunks filters empties and splits by sentence', () {
+      final chunks = splitTextIntoTtsChunks(
+        const <String>[
+          '   ',
+          'Primeira frase curta.',
+          'Esta é a segunda frase com tamanho médio. Aqui começa outra frase importante que precisa caber separada! E termina agora.',
+        ],
+        pageNumber: 7,
+        maxChars: 65,
+      );
+
+      expect(chunks, isNotEmpty);
+      expect(chunks.first.text, 'Primeira frase curta.');
+      expect(chunks.every((chunk) => chunk.pageNumber == 7), isTrue);
+      expect(chunks.every((chunk) => chunk.text.length <= 65), isTrue);
+    });
+
+    test('splitTextIntoTtsChunks falls back safely on unbroken tokens', () {
+      final longToken = 'palavra' * 20;
+      final chunks = splitTextIntoTtsChunks(
+        <String>[longToken],
+        pageNumber: 3,
+        maxChars: 40,
+      );
+
+      expect(chunks.length, greaterThan(1));
+      expect(chunks.every((chunk) => chunk.text.length <= 40), isTrue);
+      expect(chunks.map((c) => c.text).join(), longToken);
+      expect(chunks.every((chunk) => chunk.pageNumber == 3), isTrue);
+    });
+
+    test('TtsPlaybackState.fromMap parses fields and clamps rate/pitch', () {
+      final state = TtsPlaybackState.fromMap(<Object?, Object?>{
+        'status': 'playing',
+        'bookPath': '/storage/emulated/0/Books/dom.epub',
+        'bookTitle': 'Dom Casmurro',
+        'bookAuthor': 'Machado de Assis',
+        'unitLabel': 'Capítulo',
+        'pageNumber': 4,
+        'chunkIndex': 2,
+        'totalChunks': 15,
+        'currentText': 'Capítulo 4.',
+        'rate': 3.5,
+        'pitch': 0.2,
+        'voiceName': 'pt-br-x-afs-local',
+      });
+
+      expect(state.status, TtsStatus.playing);
+      expect(state.isPlaying, isTrue);
+      expect(state.isActiveForBook('/storage/emulated/0/Books/dom.epub'), isTrue);
+      expect(state.pageNumber, 4);
+      expect(state.chunkIndex, 2);
+      expect(state.totalChunks, 15);
+      expect(state.rate, 2.0);
+      expect(state.pitch, 0.7);
+      expect(state.voiceName, 'pt-br-x-afs-local');
+    });
+
+    test('SettingsController persists TTS rate, pitch and voice name', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final service = await SettingsService.create();
+      final controller = SettingsController(service);
+
+      expect(controller.ttsRate, 1.0);
+      expect(controller.ttsPitch, 1.0);
+      expect(controller.ttsVoiceName, isNull);
+
+      await controller.setTtsRate(1.35);
+      await controller.setTtsPitch(1.1);
+      await controller.setTtsVoiceName('pt-br-x-afs-local');
+
+      final reloaded = SettingsController(await SettingsService.create());
+      expect(reloaded.ttsRate, 1.35);
+      expect(reloaded.ttsPitch, 1.1);
+      expect(reloaded.ttsVoiceName, 'pt-br-x-afs-local');
+
+      await reloaded.setTtsVoiceName(null);
+      final cleared = SettingsController(await SettingsService.create());
+      expect(cleared.ttsVoiceName, isNull);
     });
   });
 }

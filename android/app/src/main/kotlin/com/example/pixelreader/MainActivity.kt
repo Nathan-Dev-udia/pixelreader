@@ -10,6 +10,8 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.concurrent.Executors
@@ -17,6 +19,8 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
     companion object {
         private const val UPDATER_CHANNEL = "com.example.pixelreader/updater"
+        private const val TTS_CHANNEL = "com.example.pixelreader/tts"
+        private const val TTS_EVENTS_CHANNEL = "com.example.pixelreader/tts_events"
         private const val REQ_INSTALL_PERMISSION = 4203
     }
 
@@ -41,6 +45,118 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TTS_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                handleTtsMethodCall(call, result)
+            }
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, TTS_EVENTS_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    TtsPlaybackService.eventSink = events
+                    events?.success(TtsPlaybackService.currentStateMap())
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    TtsPlaybackService.eventSink = null
+                }
+            })
+    }
+
+    private fun handleTtsMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "startQueue" -> {
+                val bookPath = call.argument<String>("bookPath")
+                val bookTitle = call.argument<String>("bookTitle") ?: "PixelReader"
+                val bookAuthor = call.argument<String>("bookAuthor") ?: ""
+                val unitLabel = call.argument<String>("unitLabel") ?: "Página"
+                val rawChunks = call.argument<List<Map<String, Any?>>>("chunks").orEmpty()
+                val chunks = parseTtsChunks(rawChunks)
+                if (bookPath.isNullOrBlank() || chunks.isEmpty()) {
+                    result.error("INVALID_ARGS", "bookPath and non-empty chunks are required.", null)
+                    return
+                }
+                val rate = (call.argument<Number>("rate")?.toFloat()) ?: 1.0f
+                val pitch = (call.argument<Number>("pitch")?.toFloat()) ?: 1.0f
+                val voiceName = call.argument<String>("voiceName")
+                TtsPlaybackService.startQueue(
+                    context = applicationContext,
+                    bookPath = bookPath,
+                    bookTitle = bookTitle,
+                    bookAuthor = bookAuthor,
+                    unitLabel = unitLabel,
+                    chunks = chunks,
+                    rate = rate,
+                    pitch = pitch,
+                    voiceName = voiceName,
+                )
+                result.success(true)
+            }
+            "appendChunks" -> {
+                val bookPath = call.argument<String>("bookPath")
+                val rawChunks = call.argument<List<Map<String, Any?>>>("chunks").orEmpty()
+                val chunks = parseTtsChunks(rawChunks)
+                TtsPlaybackService.appendChunks(bookPath, chunks)
+                result.success(true)
+            }
+            "pause" -> {
+                TtsPlaybackService.pause()
+                result.success(true)
+            }
+            "resume" -> {
+                TtsPlaybackService.resume()
+                result.success(true)
+            }
+            "stop" -> {
+                TtsPlaybackService.stopPlayback()
+                result.success(true)
+            }
+            "next" -> {
+                TtsPlaybackService.next()
+                result.success(true)
+            }
+            "previous" -> {
+                TtsPlaybackService.previous()
+                result.success(true)
+            }
+            "setRate" -> {
+                val rate = (call.argument<Number>("rate")?.toFloat()) ?: 1.0f
+                TtsPlaybackService.updateRate(rate)
+                result.success(true)
+            }
+            "setPitch" -> {
+                val pitch = (call.argument<Number>("pitch")?.toFloat()) ?: 1.0f
+                TtsPlaybackService.updatePitch(pitch)
+                result.success(true)
+            }
+            "setVoice" -> {
+                val voiceName = call.argument<String>("voiceName")
+                TtsPlaybackService.updateVoice(voiceName)
+                result.success(true)
+            }
+            "getVoices" -> {
+                TtsPlaybackService.listInstalledVoices(applicationContext) { voices ->
+                    result.success(voices)
+                }
+            }
+            "getState" -> {
+                result.success(TtsPlaybackService.currentStateMap())
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun parseTtsChunks(rawChunks: List<Map<String, Any?>>): List<TtsPlaybackService.TtsChunk> {
+        return rawChunks.mapNotNull { item ->
+            val text = (item["text"] as? String)?.trim().orEmpty()
+            val pageNumber = (item["pageNumber"] as? Number)?.toInt() ?: 1
+            if (text.isEmpty()) {
+                null
+            } else {
+                TtsPlaybackService.TtsChunk(text = text, pageNumber = pageNumber)
+            }
+        }
     }
 
     private fun installApk(filePath: String, result: MethodChannel.Result) {
@@ -141,6 +257,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        TtsPlaybackService.eventSink = null
         executor.shutdown()
         super.onDestroy()
     }

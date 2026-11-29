@@ -8,6 +8,8 @@ import '../../controllers/library_controller.dart';
 import '../../controllers/settings_controller.dart';
 import '../../core/services/cover_service.dart';
 import '../../core/services/epub_parser.dart';
+import '../../core/services/tts_service.dart';
+import '../../core/services/tts_text_chunker.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/book.dart';
 import '../../models/reader_typography.dart';
@@ -15,6 +17,7 @@ import 'epub_paginator.dart';
 import 'jump_history.dart';
 import 'widgets/reader_appearance_sheet.dart';
 import 'widgets/reader_orientation_sheet.dart';
+import 'widgets/reader_tts_bar.dart';
 
 enum _EpubMenuAction {
   orientation,
@@ -105,10 +108,13 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
     } else {
       _loadBook();
     }
+    TtsService.instance.ensureListening();
+    TtsService.instance.addListener(_onTtsChanged);
   }
 
   @override
   void dispose() {
+    TtsService.instance.removeListener(_onTtsChanged);
     _saveDebounce?.cancel();
     _pageController?.dispose();
     _searchController.dispose();
@@ -245,6 +251,90 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
       );
     } else if (_currentChapter < _chapterCount) {
       _goToChapter(_currentChapter + 1);
+    }
+  }
+
+  void _onTtsChanged() {
+    if (!mounted) return;
+    final ttsState = TtsService.instance.state;
+    if (_isReady &&
+        ttsState.isActiveForBook(widget.book.path) &&
+        ttsState.pageNumber >= 1 &&
+        ttsState.pageNumber <= _chapterCount &&
+        ttsState.pageNumber != _currentChapter) {
+      _goToChapter(ttsState.pageNumber, recordHistory: false);
+      return;
+    }
+    setState(() {});
+  }
+
+  Future<void> _handleListenPressed() async {
+    if (!_isReady || _bookData == null || _bookData!.chapters.isEmpty) return;
+    final tts = TtsService.instance;
+    if (tts.state.isActiveForBook(widget.book.path)) {
+      await tts.togglePlayPause();
+      return;
+    }
+
+    final chapters = _bookData!.chapters;
+    final startIndex = (_currentChapter - 1).clamp(0, chapters.length - 1);
+    final allChunks = <TtsChunk>[];
+
+    for (var i = startIndex; i < chapters.length; i++) {
+      final chapter = chapters[i];
+      final paragraphs = chapter.blocks
+          .map((block) => block.plainText)
+          .where((text) => text.trim().isNotEmpty);
+      allChunks.addAll(
+        splitTextIntoTtsChunks(paragraphs, pageNumber: i + 1),
+      );
+    }
+
+    if (allChunks.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Não foi possível extrair texto deste capítulo.'),
+        ),
+      );
+      return;
+    }
+
+    const batchSize = 250;
+    final initialBatch = allChunks.take(batchSize).toList(growable: false);
+    final started = await tts.startQueue(
+      bookPath: widget.book.path,
+      bookTitle: _bookData?.title ?? widget.book.title,
+      bookAuthor: _bookData?.author ?? widget.book.author ?? '',
+      unitLabel: 'Capítulo',
+      chunks: initialBatch,
+      rate: widget.settingsController.ttsRate,
+      pitch: widget.settingsController.ttsPitch,
+      voiceName: widget.settingsController.ttsVoiceName,
+    );
+
+    if (started && allChunks.length > batchSize) {
+      unawaited(
+        _appendRemainingEpubChunks(allChunks, startOffset: batchSize),
+      );
+    }
+  }
+
+  Future<void> _appendRemainingEpubChunks(
+    List<TtsChunk> allChunks, {
+    required int startOffset,
+  }) async {
+    const batchSize = 250;
+    for (var offset = startOffset; offset < allChunks.length; offset += batchSize) {
+      if (!mounted) return;
+      if (!TtsService.instance.state.isActiveForBook(widget.book.path)) {
+        return;
+      }
+      final end = math.min<int>(allChunks.length, offset + batchSize);
+      await TtsService.instance.appendChunks(
+        bookPath: widget.book.path,
+        chunks: allChunks.sublist(offset, end),
+      );
     }
   }
 
@@ -583,6 +673,8 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
         final typography = widget.settingsController.typography;
         final pageBg = readingTheme.readerPageBackground;
         final pageText = readingTheme.readerTextColor;
+        final ttsState = TtsService.instance.state;
+        final isTtsActive = ttsState.isActiveForBook(widget.book.path);
         final progressPercent = _chapterCount > 1
             ? (((_currentChapter - 1) / (_chapterCount - 1)) * 100)
                 .clamp(0, 100)
@@ -640,7 +732,9 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
                     isFavorite: _isFavorite,
                     orientation: _orientation,
                     readingTheme: readingTheme,
+                    isTtsActive: isTtsActive,
                     onBack: () => Navigator.of(context).pop(),
+                    onToggleTts: _handleListenPressed,
                     onOpenSearch: () {
                       setState(() {
                         _showSearchBar = true;
@@ -659,7 +753,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
               if (_jumpHistory.isNotEmpty)
                 Positioned(
                   left: 16,
-                  bottom: _showControls ? 118 : 42,
+                  bottom: (_showControls ? 118 : 42) + (isTtsActive ? 96 : 0),
                   child: Material(
                     color: readingTheme.chromeBackground.withValues(alpha: 0.94),
                     elevation: 4,
@@ -702,23 +796,36 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
                     ),
                   ),
                 ),
-              if (_showControls)
+              if (isTtsActive || _showControls)
                 Positioned(
                   bottom: 0,
                   left: 0,
                   right: 0,
-                  child: _EpubBottomBar(
-                    currentChapter: _currentChapter,
-                    chapterCount: _chapterCount,
-                    progressPercent: progressPercent,
-                    readingTheme: readingTheme,
-                    onChapterChanged: _goToChapter,
-                    onPrevChapter: _currentChapter > 1
-                        ? () => _goToChapter(_currentChapter - 1)
-                        : null,
-                    onNextChapter: _currentChapter < _chapterCount
-                        ? () => _goToChapter(_currentChapter + 1)
-                        : null,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      if (isTtsActive)
+                        ReaderTtsBar(
+                          state: ttsState,
+                          readingTheme: readingTheme,
+                          settingsController: widget.settingsController,
+                          includeBottomSafeArea: !_showControls,
+                        ),
+                      if (_showControls)
+                        _EpubBottomBar(
+                          currentChapter: _currentChapter,
+                          chapterCount: _chapterCount,
+                          progressPercent: progressPercent,
+                          readingTheme: readingTheme,
+                          onChapterChanged: _goToChapter,
+                          onPrevChapter: _currentChapter > 1
+                              ? () => _goToChapter(_currentChapter - 1)
+                              : null,
+                          onNextChapter: _currentChapter < _chapterCount
+                              ? () => _goToChapter(_currentChapter + 1)
+                              : null,
+                        ),
+                    ],
                   ),
                 ),
             ],
@@ -1031,7 +1138,9 @@ class _EpubTopBar extends StatelessWidget {
     required this.isFavorite,
     required this.orientation,
     required this.readingTheme,
+    required this.isTtsActive,
     required this.onBack,
+    required this.onToggleTts,
     required this.onOpenSearch,
     required this.onOpenChapters,
     required this.onOpenAppearance,
@@ -1044,7 +1153,9 @@ class _EpubTopBar extends StatelessWidget {
   final bool isFavorite;
   final ReaderOrientation orientation;
   final ReadingTheme readingTheme;
+  final bool isTtsActive;
   final VoidCallback onBack;
+  final VoidCallback onToggleTts;
   final VoidCallback onOpenSearch;
   final VoidCallback onOpenChapters;
   final VoidCallback onOpenAppearance;
@@ -1082,6 +1193,18 @@ class _EpubTopBar extends StatelessWidget {
                 ),
               ),
               IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: 'Ouvir livro (voz)',
+                onPressed: isReady ? onToggleTts : null,
+                icon: Icon(
+                  Icons.headphones_rounded,
+                  color: isTtsActive
+                      ? Theme.of(context).colorScheme.primary
+                      : fg,
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
                 tooltip: 'Aparência (Fonte e Layout)',
                 onPressed: onOpenAppearance,
                 icon: Text(

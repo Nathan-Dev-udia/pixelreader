@@ -20,6 +20,9 @@ class SettingsService {
   static const _keyReaderParagraphSpacing = 'reader_paragraph_spacing';
   static const _keyReaderHorizontalPadding = 'reader_horizontal_padding';
   static const _keyReaderJustified = 'reader_justified';
+  static const _keyTtsRate = 'tts_rate';
+  static const _keyTtsPitch = 'tts_pitch';
+  static const _keyTtsVoiceName = 'tts_voice_name';
 
   final SharedPreferences _prefs;
 
@@ -118,5 +121,35 @@ class SettingsService {
       _prefs.setDouble(_keyReaderHorizontalPadding, value.horizontalPadding),
       _prefs.setBool(_keyReaderJustified, value.justified),
     ]);
+  }
+
+  double getTtsRate() {
+    return (_prefs.getDouble(_keyTtsRate) ?? 1.0).clamp(0.5, 2.0);
+  }
+
+  Future<void> setTtsRate(double value) {
+    return _prefs.setDouble(_keyTtsRate, value.clamp(0.5, 2.0));
+  }
+
+  double getTtsPitch() {
+    return (_prefs.getDouble(_keyTtsPitch) ?? 1.0).clamp(0.7, 1.4);
+  }
+
+  Future<void> setTtsPitch(double value) {
+    return _prefs.setDouble(_keyTtsPitch, value.clamp(0.7, 1.4));
+  }
+
+  String? getTtsVoiceName() {
+    final value = _prefs.getString(_keyTtsVoiceName)?.trim();
+    if (value == null || value.isEmpty) return null;
+    return value;
+  }
+
+  Future<void> setTtsVoiceName(String? value) {
+    final normalized = value?.trim();
+    if (normalized == null || normalized.isEmpty) {
+      return _prefs.remove(_keyTtsVoiceName);
+    }
+    return _prefs.setString(_keyTtsVoiceName, normalized);
   }
 }

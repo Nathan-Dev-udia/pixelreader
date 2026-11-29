@@ -13,7 +13,10 @@ class SettingsController extends ChangeNotifier {
         _readingTheme = _service.getReadingTheme(),
         _libraryViewMode = _service.getLibraryViewMode(),
         _shelvesGridView = _service.getShelvesGridView(),
-        _typography = _service.getReaderTypography();
+        _typography = _service.getReaderTypography(),
+        _ttsRate = _service.getTtsRate(),
+        _ttsPitch = _service.getTtsPitch(),
+        _ttsVoiceName = _service.getTtsVoiceName();
 
   final SettingsService _service;
 
@@ -24,6 +27,9 @@ class SettingsController extends ChangeNotifier {
   LibraryViewMode _libraryViewMode;
   bool _shelvesGridView;
   ReaderTypographySettings _typography;
+  double _ttsRate;
+  double _ttsPitch;
+  String? _ttsVoiceName;
 
   List<String> get watchedFolders => List<String>.unmodifiable(_watchedFolders);
   bool get scanAllStorage => _scanAllStorage;
@@ -32,6 +38,9 @@ class SettingsController extends ChangeNotifier {
   LibraryViewMode get libraryViewMode => _libraryViewMode;
   bool get shelvesGridView => _shelvesGridView;
   ReaderTypographySettings get typography => _typography;
+  double get ttsRate => _ttsRate;
+  double get ttsPitch => _ttsPitch;
+  String? get ttsVoiceName => _ttsVoiceName;
 
   bool get hasSourcesConfigured => _scanAllStorage || _watchedFolders.isNotEmpty;
 
@@ -98,6 +107,31 @@ class SettingsController extends ChangeNotifier {
 
   Future<void> resetTypography() {
     return updateTypography(ReaderTypographySettings.defaults);
+  }
+
+  Future<void> setTtsRate(double value) async {
+    final clamped = value.clamp(0.5, 2.0);
+    if (_ttsRate == clamped) return;
+    _ttsRate = clamped;
+    notifyListeners();
+    await _service.setTtsRate(clamped);
+  }
+
+  Future<void> setTtsPitch(double value) async {
+    final clamped = value.clamp(0.7, 1.4);
+    if (_ttsPitch == clamped) return;
+    _ttsPitch = clamped;
+    notifyListeners();
+    await _service.setTtsPitch(clamped);
+  }
+
+  Future<void> setTtsVoiceName(String? value) async {
+    final normalized = value?.trim();
+    final target = (normalized == null || normalized.isEmpty) ? null : normalized;
+    if (_ttsVoiceName == target) return;
+    _ttsVoiceName = target;
+    notifyListeners();
+    await _service.setTtsVoiceName(target);
   }
 
   String _normalizePath(String path) {

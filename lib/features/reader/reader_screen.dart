@@ -8,6 +8,8 @@ import 'package:pdfrx/pdfrx.dart';
 import '../../controllers/library_controller.dart';
 import '../../controllers/settings_controller.dart';
 import '../../core/services/cover_service.dart';
+import '../../core/services/tts_service.dart';
+import '../../core/services/tts_text_chunker.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/book.dart';
 import '../../models/reader_typography.dart';
@@ -18,6 +20,7 @@ import 'widgets/reader_orientation_sheet.dart';
 import 'widgets/reader_outline_sheet.dart';
 import 'widgets/reader_search_bar.dart';
 import 'widgets/reader_thumbnails_sheet.dart';
+import 'widgets/reader_tts_bar.dart';
 
 enum _ReaderMenuAction {
   orientation,
@@ -72,6 +75,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
   ReaderOrientation _orientation = ReaderOrientation.auto;
   Orientation? _lastViewportOrientation;
   Timer? _saveDebounce;
+  bool _preparingTts = false;
+  int _ttsLoadSession = 0;
 
   @override
   void initState() {
@@ -80,10 +85,14 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _currentPage = widget.book.currentPage < 1 ? 1 : widget.book.currentPage;
     _pageCount = widget.book.pageCount;
     _isFavorite = widget.book.isFavorite;
+    TtsService.instance.ensureListening();
+    TtsService.instance.addListener(_onTtsChanged);
   }
 
   @override
   void dispose() {
+    _ttsLoadSession++;
+    TtsService.instance.removeListener(_onTtsChanged);
     _saveDebounce?.cancel();
     _reflowPageController?.dispose();
     _textSearcher?.dispose();
@@ -336,6 +345,166 @@ class _ReaderScreenState extends State<ReaderScreen> {
     }
   }
 
+  void _onTtsChanged() {
+    if (!mounted) return;
+    final ttsState = TtsService.instance.state;
+    if (_isReady &&
+        ttsState.isActiveForBook(widget.book.path) &&
+        ttsState.pageNumber > 0 &&
+        ttsState.pageNumber <= _pageCount &&
+        ttsState.pageNumber != _currentPage) {
+      _syncReaderToTtsPage(ttsState.pageNumber);
+      return;
+    }
+    setState(() {});
+  }
+
+  void _syncReaderToTtsPage(int pageNumber) {
+    final clamped = pageNumber.clamp(1, _pageCount);
+    _suppressAutoJumpRecord = true;
+    setState(() {
+      _currentPage = clamped;
+    });
+    if (_reflowMode) {
+      _preloadReflowAround(clamped);
+      _syncReflowControllerToPage(clamped);
+    }
+    unawaited(
+      _viewerController
+          .goToPage(pageNumber: clamped, duration: Duration.zero)
+          .whenComplete(() {
+            _suppressAutoJumpRecord = false;
+          }),
+    );
+    _scheduleSaveProgress();
+  }
+
+  Future<List<TtsChunk>> _extractPdfChunksForPage(
+    PdfDocument doc,
+    int pageNumber,
+  ) async {
+    if (pageNumber < 1 || pageNumber > doc.pages.length) {
+      return const <TtsChunk>[];
+    }
+    try {
+      final rawText = await doc.pages[pageNumber - 1].loadText();
+      final paragraphs = formatPdfTextForReflow(rawText?.fullText ?? '');
+      if (paragraphs.isEmpty) return const <TtsChunk>[];
+      return splitTextIntoTtsChunks(paragraphs, pageNumber: pageNumber);
+    } catch (_) {
+      return const <TtsChunk>[];
+    }
+  }
+
+  Future<void> _handleListenPressed() async {
+    if (!_isReady || _document == null) return;
+    final tts = TtsService.instance;
+    if (tts.state.isActiveForBook(widget.book.path)) {
+      await tts.togglePlayPause();
+      return;
+    }
+    if (_preparingTts) return;
+
+    final session = ++_ttsLoadSession;
+    final doc = _document!;
+    final startPage = _currentPage.clamp(1, _pageCount);
+    final initialEndPage = math.min<int>(_pageCount, startPage + 24);
+
+    setState(() {
+      _preparingTts = true;
+    });
+
+    try {
+      final initialChunks = <TtsChunk>[];
+      var lastScannedPage = startPage - 1;
+
+      for (var page = startPage; page <= initialEndPage; page++) {
+        if (!mounted || session != _ttsLoadSession) return;
+        final pageChunks = await _extractPdfChunksForPage(doc, page);
+        initialChunks.addAll(pageChunks);
+        lastScannedPage = page;
+      }
+
+      // Caso as primeiras páginas sejam apenas imagens/capa, procura um pouco adiante.
+      if (initialChunks.isEmpty && lastScannedPage < _pageCount) {
+        final fallbackEnd = math.min<int>(_pageCount, lastScannedPage + 25);
+        for (var page = lastScannedPage + 1; page <= fallbackEnd; page++) {
+          if (!mounted || session != _ttsLoadSession) return;
+          final pageChunks = await _extractPdfChunksForPage(doc, page);
+          initialChunks.addAll(pageChunks);
+          lastScannedPage = page;
+          if (initialChunks.isNotEmpty) break;
+        }
+      }
+
+      if (!mounted || session != _ttsLoadSession) return;
+
+      if (initialChunks.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Este PDF não possui texto selecionável para leitura por voz.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      final started = await tts.startQueue(
+        bookPath: widget.book.path,
+        bookTitle: widget.book.title,
+        bookAuthor: widget.book.author ?? '',
+        unitLabel: 'Página',
+        chunks: initialChunks,
+        rate: widget.settingsController.ttsRate,
+        pitch: widget.settingsController.ttsPitch,
+        voiceName: widget.settingsController.ttsVoiceName,
+      );
+
+      if (started && lastScannedPage < _pageCount) {
+        unawaited(
+          _appendRemainingPdfPages(
+            doc,
+            startPage: lastScannedPage + 1,
+            session: session,
+          ),
+        );
+      }
+    } finally {
+      if (mounted && session == _ttsLoadSession) {
+        setState(() {
+          _preparingTts = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _appendRemainingPdfPages(
+    PdfDocument doc, {
+    required int startPage,
+    required int session,
+  }) async {
+    final batch = <TtsChunk>[];
+    for (var page = startPage; page <= _pageCount; page++) {
+      if (!mounted || session != _ttsLoadSession) return;
+      if (!TtsService.instance.state.isActiveForBook(widget.book.path)) {
+        return;
+      }
+      final pageChunks = await _extractPdfChunksForPage(doc, page);
+      batch.addAll(pageChunks);
+      if (batch.length >= 60 || page == _pageCount) {
+        if (batch.isNotEmpty) {
+          await TtsService.instance.appendChunks(
+            bookPath: widget.book.path,
+            chunks: List<TtsChunk>.from(batch),
+          );
+          batch.clear();
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+  }
+
   Future<void> _openOutline() async {
     if (!_isReady) return;
     final selected = await ReaderOutlineSheet.show(
@@ -440,6 +609,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
       builder: (context, _) {
         final readingTheme = widget.settingsController.readingTheme;
         final colorFilter = readingTheme.pageColorFilter;
+        final ttsState = TtsService.instance.state;
+        final isTtsActive = ttsState.isActiveForBook(widget.book.path);
         final progressPercent = _pageCount > 1
             ? (((_currentPage - 1) / (_pageCount - 1)) * 100)
                 .clamp(0, 100)
@@ -612,7 +783,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     isFavorite: _isFavorite,
                     orientation: _orientation,
                     readingTheme: readingTheme,
+                    isTtsActive: isTtsActive,
+                    preparingTts: _preparingTts,
                     onBack: () => Navigator.of(context).pop(),
+                    onToggleTts: _handleListenPressed,
                     onToggleReflow: _toggleReflowMode,
                     onOpenAppearance: () => ReaderAppearanceSheet.show(
                       context,
@@ -637,26 +811,40 @@ class _ReaderScreenState extends State<ReaderScreen> {
               if (_jumpHistory.isNotEmpty)
                 Positioned(
                   left: 16,
-                  bottom: _showControls ? 156 : 24,
+                  bottom: (_showControls ? 156 : 24) + (isTtsActive ? 96 : 0),
                   child: _JumpBackPill(
                     pageNumber: _jumpHistory.lastPage!,
                     readingTheme: readingTheme,
                     onPressed: _jumpBack,
                   ),
                 ),
-              if (_showControls)
+              if (isTtsActive || _showControls)
                 Positioned(
                   bottom: 0,
                   left: 0,
                   right: 0,
-                  child: _ReaderBottomBar(
-                    currentPage: _currentPage,
-                    pageCount: _pageCount,
-                    progressPercent: progressPercent,
-                    activeTheme: readingTheme,
-                    onPageChanged: (page) => _jumpToPage(page),
-                    onTapPageLabel: _openGoToPageDialog,
-                    onThemeSelected: widget.settingsController.setReadingTheme,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      if (isTtsActive)
+                        ReaderTtsBar(
+                          state: ttsState,
+                          readingTheme: readingTheme,
+                          settingsController: widget.settingsController,
+                          includeBottomSafeArea: !_showControls,
+                        ),
+                      if (_showControls)
+                        _ReaderBottomBar(
+                          currentPage: _currentPage,
+                          pageCount: _pageCount,
+                          progressPercent: progressPercent,
+                          activeTheme: readingTheme,
+                          onPageChanged: (page) => _jumpToPage(page),
+                          onTapPageLabel: _openGoToPageDialog,
+                          onThemeSelected:
+                              widget.settingsController.setReadingTheme,
+                        ),
+                    ],
                   ),
                 ),
             ],
@@ -723,7 +911,10 @@ class _ReaderTopBar extends StatelessWidget {
     required this.isFavorite,
     required this.orientation,
     required this.readingTheme,
+    required this.isTtsActive,
+    required this.preparingTts,
     required this.onBack,
+    required this.onToggleTts,
     required this.onToggleReflow,
     required this.onOpenAppearance,
     required this.onOpenSearch,
@@ -739,7 +930,10 @@ class _ReaderTopBar extends StatelessWidget {
   final bool isFavorite;
   final ReaderOrientation orientation;
   final ReadingTheme readingTheme;
+  final bool isTtsActive;
+  final bool preparingTts;
   final VoidCallback onBack;
+  final VoidCallback onToggleTts;
   final VoidCallback onToggleReflow;
   final VoidCallback onOpenAppearance;
   final VoidCallback onOpenSearch;
@@ -779,6 +973,27 @@ class _ReaderTopBar extends StatelessWidget {
                 ),
               ),
               IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: 'Ouvir livro (voz)',
+                onPressed: isReady && !preparingTts ? onToggleTts : null,
+                icon: preparingTts
+                    ? SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: fg,
+                        ),
+                      )
+                    : Icon(
+                        Icons.headphones_rounded,
+                        color: isTtsActive
+                            ? Theme.of(context).colorScheme.primary
+                            : fg,
+                      ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
                 tooltip: reflowMode
                     ? 'Voltar ao Modo Documento'
                     : 'Modo Leitura (Reflow)',
