@@ -51,21 +51,29 @@ class SettingsService {
     return _prefs.setBool(_keyScanAllStorage, value);
   }
 
+  AppThemeStyle getAppThemeStyle() {
+    return AppThemeStyle.fromKey(_prefs.getString(_keyAppThemeMode));
+  }
+
+  Future<void> setAppThemeStyle(AppThemeStyle style) {
+    return _prefs.setString(_keyAppThemeMode, style.storageKey);
+  }
+
   ThemeMode getAppThemeMode() {
-    return switch (_prefs.getString(_keyAppThemeMode)) {
-      'light' => ThemeMode.light,
-      'dark' => ThemeMode.dark,
-      _ => ThemeMode.system,
+    return switch (getAppThemeStyle()) {
+      AppThemeStyle.day || AppThemeStyle.paper => ThemeMode.light,
+      AppThemeStyle.dark => ThemeMode.dark,
+      AppThemeStyle.system => ThemeMode.system,
     };
   }
 
   Future<void> setAppThemeMode(ThemeMode mode) {
-    final value = switch (mode) {
-      ThemeMode.light => 'light',
-      ThemeMode.dark => 'dark',
-      ThemeMode.system => 'system',
+    final style = switch (mode) {
+      ThemeMode.light => AppThemeStyle.paper,
+      ThemeMode.dark => AppThemeStyle.dark,
+      ThemeMode.system => AppThemeStyle.system,
     };
-    return _prefs.setString(_keyAppThemeMode, value);
+    return setAppThemeStyle(style);
   }
 
   ReadingTheme getReadingTheme() {

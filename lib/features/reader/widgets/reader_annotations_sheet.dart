@@ -14,12 +14,14 @@ class ReaderSelectableRegion extends StatefulWidget {
     required this.child,
     required this.onHighlightQuote,
     required this.onDefineWord,
+    this.onTranslateText,
     this.onShortTapUp,
   });
 
   final Widget child;
   final ValueChanged<String> onHighlightQuote;
   final ValueChanged<String> onDefineWord;
+  final ValueChanged<String>? onTranslateText;
   final ValueChanged<Offset>? onShortTapUp;
 
   @override
@@ -76,6 +78,19 @@ class _ReaderSelectableRegionState extends State<ReaderSelectableRegion> {
           );
           final selected = _selectedText;
           if (selected.isNotEmpty) {
+            if (widget.onTranslateText != null) {
+              buttons.insert(
+                0,
+                ContextMenuButtonItem(
+                  label: 'Traduzir',
+                  onPressed: () {
+                    ContextMenuController.removeAny();
+                    selectableRegionState.hideToolbar();
+                    widget.onTranslateText!(selected);
+                  },
+                ),
+              );
+            }
             if (DictionaryService.normalizeLookupWord(selected).isNotEmpty) {
               buttons.insert(
                 0,

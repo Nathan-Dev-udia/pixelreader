@@ -11,6 +11,7 @@ import '../../core/database/app_database.dart';
 import '../../core/services/cover_service.dart';
 import '../../core/services/tts_service.dart';
 import '../../core/services/tts_text_chunker.dart';
+import '../../core/services/volume_key_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/book.dart';
 import '../../models/reader_typography.dart';
@@ -27,11 +28,16 @@ import 'widgets/reader_page_turn_transition.dart';
 import 'widgets/reader_search_bar.dart';
 import 'widgets/reader_thumbnails_sheet.dart';
 import 'widgets/reader_tts_bar.dart';
+import 'widgets/translation_sheet.dart';
 
 enum _ReaderMenuAction {
-  ttsSettings,
+  listen,
+  toggleReflow,
+  appearance,
+  outline,
   annotations,
   dictionary,
+  translate,
   orientation,
   favorite,
 }
@@ -88,6 +94,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
   int _ttsLoadSession = 0;
   List<BookBookmark> _bookmarks = const <BookBookmark>[];
   List<BookQuote> _quotes = const <BookQuote>[];
+  StreamSubscription<VolumeKeyDirection>? _volumeKeySub;
 
   @override
   void initState() {
@@ -98,7 +105,24 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _isFavorite = widget.book.isFavorite;
     TtsService.instance.ensureListening();
     TtsService.instance.addListener(_onTtsChanged);
+    _volumeKeySub = VolumeKeyService.instance.events.listen(_onVolumeKey);
+    _syncVolumeKeyInterception();
     _loadAnnotations();
+  }
+
+  void _syncVolumeKeyInterception() {
+    VolumeKeyService.instance.setEnabled(
+      _isReady && !_showControls && !_showSearchBar,
+    );
+  }
+
+  void _onVolumeKey(VolumeKeyDirection direction) {
+    if (!mounted || !_isReady || _showControls || _showSearchBar) return;
+    if (direction == VolumeKeyDirection.next && _currentPage < _pageCount) {
+      unawaited(_jumpToPage(_currentPage + 1, recordHistory: false));
+    } else if (direction == VolumeKeyDirection.previous && _currentPage > 1) {
+      unawaited(_jumpToPage(_currentPage - 1, recordHistory: false));
+    }
   }
 
   Future<void> _loadAnnotations() async {
@@ -134,7 +158,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
           break;
         }
       }
-      if (match != null && match.id != null) {
+      final wasBookmarked = match != null && match.id != null;
+      if (wasBookmarked) {
         await AppDatabase.instance.deleteBookmark(match.id!);
       } else {
         await AppDatabase.instance.insertBookmark(
@@ -155,6 +180,19 @@ class _ReaderScreenState extends State<ReaderScreen> {
         setState(() {
           _bookmarks = refreshed;
         });
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(milliseconds: 1800),
+              content: Text(
+                wasBookmarked
+                    ? 'Marcador removido'
+                    : 'Página $_currentPage marcada',
+              ),
+            ),
+          );
       }
       return refreshed;
     } catch (_) {
@@ -281,6 +319,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
   @override
   void dispose() {
     _ttsLoadSession++;
+    _volumeKeySub?.cancel();
+    VolumeKeyService.instance.setEnabled(false);
     TtsService.instance.removeListener(_onTtsChanged);
     _saveDebounce?.cancel();
     _reflowPageController?.dispose();
@@ -301,6 +341,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     setState(() {
       _showControls = !_showControls;
     });
+    _syncVolumeKeyInterception();
     SystemChrome.setEnabledSystemUIMode(
       _showControls ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky,
     );
@@ -605,6 +646,20 @@ class _ReaderScreenState extends State<ReaderScreen> {
       await tts.togglePlayPause();
       return;
     }
+    if (_reflowMode &&
+        _reflowCache.containsKey(_currentPage) &&
+        (_reflowCache[_currentPage]?.isEmpty ?? false)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Esta página contém apenas imagem; avance para uma página com texto para ouvir.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
     if (_preparingTts) return;
 
     final session = ++_ttsLoadSession;
@@ -890,6 +945,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                   _isReady = true;
                   _lastViewportOrientation = MediaQuery.orientationOf(context);
                 });
+                _syncVolumeKeyInterception();
                 _persistProgress();
                 _loadOutline(document);
                 if (_lastViewportOrientation == Orientation.landscape &&
@@ -940,6 +996,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
               if (_reflowMode && _reflowPageController != null)
                 Positioned.fill(
                   child: _PdfReflowBody(
+                    document: _document,
                     pageController: _reflowPageController!,
                     pageCount: _pageCount,
                     reflowCache: _reflowCache,
@@ -951,6 +1008,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     onDefineWord: (selected) => DictionarySheet.show(
                       context,
                       initialWord: selected,
+                    ),
+                    onTranslateText: (selected) => TranslationSheet.show(
+                      context,
+                      initialText: selected,
                     ),
                     onTap: _toggleControls,
                     onPageChanged: _onReflowPageChanged,
@@ -977,6 +1038,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                       setState(() {
                         _showSearchBar = false;
                       });
+                      _syncVolumeKeyInterception();
                     },
                   ),
                 )
@@ -995,6 +1057,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     readingTheme: readingTheme,
                     isTtsActive: isTtsActive,
                     preparingTts: _preparingTts,
+                    canListen: isTtsActive ||
+                        !(_reflowMode &&
+                            _reflowCache.containsKey(_currentPage) &&
+                            (_reflowCache[_currentPage]?.isEmpty ?? false)),
                     onBack: () => Navigator.of(context).pop(),
                     onToggleBookmark: () {
                       _toggleCurrentBookmark();
@@ -1002,10 +1068,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     onOpenAnnotations: _openAnnotationsSheet,
                     onOpenDictionary: () =>
                         DictionarySheet.show(context, initialWord: ''),
-                    onOpenTtsSettings: () => ReaderTtsSettingsSheet.show(
-                      context,
-                      settingsController: widget.settingsController,
-                    ),
+                    onOpenTranslate: () => TranslationSheet.show(context),
                     onToggleTts: _handleListenPressed,
                     onToggleReflow: _toggleReflowMode,
                     onOpenAppearance: () => ReaderAppearanceSheet.show(
@@ -1021,6 +1084,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
                         _showSearchBar = true;
                         _showControls = true;
                       });
+                      _syncVolumeKeyInterception();
                     },
                     onOpenOutline: _openOutline,
                     onOpenThumbnails: _openThumbnails,
@@ -1134,11 +1198,12 @@ class _ReaderTopBar extends StatelessWidget {
     required this.readingTheme,
     required this.isTtsActive,
     required this.preparingTts,
+    required this.canListen,
     required this.onBack,
     required this.onToggleBookmark,
     required this.onOpenAnnotations,
     required this.onOpenDictionary,
-    required this.onOpenTtsSettings,
+    required this.onOpenTranslate,
     required this.onToggleTts,
     required this.onToggleReflow,
     required this.onOpenAppearance,
@@ -1158,11 +1223,12 @@ class _ReaderTopBar extends StatelessWidget {
   final ReadingTheme readingTheme;
   final bool isTtsActive;
   final bool preparingTts;
+  final bool canListen;
   final VoidCallback onBack;
   final VoidCallback onToggleBookmark;
   final VoidCallback onOpenAnnotations;
   final VoidCallback onOpenDictionary;
-  final VoidCallback onOpenTtsSettings;
+  final VoidCallback onOpenTranslate;
   final VoidCallback onToggleTts;
   final VoidCallback onToggleReflow;
   final VoidCallback onOpenAppearance;
@@ -1219,62 +1285,9 @@ class _ReaderTopBar extends StatelessWidget {
               ),
               IconButton(
                 visualDensity: VisualDensity.compact,
-                tooltip: 'Ouvir livro (voz)',
-                onPressed: isReady && !preparingTts ? onToggleTts : null,
-                icon: preparingTts
-                    ? SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: fg,
-                        ),
-                      )
-                    : Icon(
-                        Icons.headphones_rounded,
-                        color: isTtsActive
-                            ? Theme.of(context).colorScheme.primary
-                            : fg,
-                      ),
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: reflowMode
-                    ? 'Voltar ao Modo Documento'
-                    : 'Modo Leitura (Reflow)',
-                onPressed: isReady ? onToggleReflow : null,
-                icon: Icon(
-                  reflowMode
-                      ? Icons.picture_as_pdf_outlined
-                      : Icons.article_outlined,
-                  color: fg,
-                ),
-              ),
-              if (reflowMode)
-                IconButton(
-                  tooltip: 'Aparência (Fonte e Layout)',
-                  onPressed: onOpenAppearance,
-                  icon: Text(
-                    'Aa',
-                    style: TextStyle(
-                      fontFamily: 'serif',
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      color: fg,
-                    ),
-                  ),
-                ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
                 tooltip: 'Buscar no livro',
                 onPressed: isReady ? onOpenSearch : null,
                 icon: Icon(Icons.search_rounded, color: fg),
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: 'Sumário',
-                onPressed: isReady ? onOpenOutline : null,
-                icon: Icon(Icons.toc_rounded, color: fg),
               ),
               IconButton(
                 visualDensity: VisualDensity.compact,
@@ -1287,12 +1300,20 @@ class _ReaderTopBar extends StatelessWidget {
                 icon: Icon(Icons.more_vert_rounded, color: fg),
                 onSelected: (action) {
                   switch (action) {
-                    case _ReaderMenuAction.ttsSettings:
-                      onOpenTtsSettings();
+                    case _ReaderMenuAction.listen:
+                      onToggleTts();
+                    case _ReaderMenuAction.toggleReflow:
+                      onToggleReflow();
+                    case _ReaderMenuAction.appearance:
+                      onOpenAppearance();
+                    case _ReaderMenuAction.outline:
+                      onOpenOutline();
                     case _ReaderMenuAction.annotations:
                       onOpenAnnotations();
                     case _ReaderMenuAction.dictionary:
                       onOpenDictionary();
+                    case _ReaderMenuAction.translate:
+                      onOpenTranslate();
                     case _ReaderMenuAction.orientation:
                       onSelectOrientation();
                     case _ReaderMenuAction.favorite:
@@ -1300,13 +1321,72 @@ class _ReaderTopBar extends StatelessWidget {
                   }
                 },
                 itemBuilder: (context) => <PopupMenuEntry<_ReaderMenuAction>>[
-                  const PopupMenuItem<_ReaderMenuAction>(
-                    value: _ReaderMenuAction.ttsSettings,
+                  PopupMenuItem<_ReaderMenuAction>(
+                    value: _ReaderMenuAction.listen,
+                    enabled: isReady && !preparingTts && canListen,
                     child: Row(
                       children: <Widget>[
-                        Icon(Icons.record_voice_over_outlined, size: 20),
+                        Icon(
+                          Icons.headphones_rounded,
+                          size: 20,
+                          color: isTtsActive
+                              ? Theme.of(context).colorScheme.primary
+                              : null,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            preparingTts
+                                ? 'Preparando voz...'
+                                : !canListen
+                                    ? 'Ouvir livro (página sem texto)'
+                                    : isTtsActive
+                                        ? 'Pausar / Retomar voz'
+                                        : 'Ouvir livro (voz)',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem<_ReaderMenuAction>(
+                    value: _ReaderMenuAction.toggleReflow,
+                    enabled: isReady,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          reflowMode
+                              ? Icons.picture_as_pdf_outlined
+                              : Icons.article_outlined,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          reflowMode
+                              ? 'Voltar ao Modo Documento'
+                              : 'Modo Leitura (Reflow)',
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (reflowMode)
+                    const PopupMenuItem<_ReaderMenuAction>(
+                      value: _ReaderMenuAction.appearance,
+                      child: Row(
+                        children: <Widget>[
+                          Icon(Icons.text_fields_rounded, size: 20),
+                          SizedBox(width: 10),
+                          Text('Fonte e layout (Aa)'),
+                        ],
+                      ),
+                    ),
+                  PopupMenuItem<_ReaderMenuAction>(
+                    value: _ReaderMenuAction.outline,
+                    enabled: isReady,
+                    child: const Row(
+                      children: <Widget>[
+                        Icon(Icons.toc_rounded, size: 20),
                         SizedBox(width: 10),
-                        Text('Vozes e ritmo'),
+                        Text('Sumário'),
                       ],
                     ),
                   ),
@@ -1327,6 +1407,16 @@ class _ReaderTopBar extends StatelessWidget {
                         Icon(Icons.menu_book_outlined, size: 20),
                         SizedBox(width: 10),
                         Text('Dicionário'),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem<_ReaderMenuAction>(
+                    value: _ReaderMenuAction.translate,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(Icons.translate_rounded, size: 20),
+                        SizedBox(width: 10),
+                        Text('Traduzir'),
                       ],
                     ),
                   ),
@@ -1508,6 +1598,7 @@ class _ReaderBottomBar extends StatelessWidget {
 
 class _PdfReflowBody extends StatelessWidget {
   const _PdfReflowBody({
+    required this.document,
     required this.pageController,
     required this.pageCount,
     required this.reflowCache,
@@ -1517,12 +1608,14 @@ class _PdfReflowBody extends StatelessWidget {
     required this.quotes,
     required this.onHighlightQuote,
     required this.onDefineWord,
+    required this.onTranslateText,
     required this.onTap,
     required this.onPageChanged,
     required this.onJumpToPage,
     required this.onExitReflow,
   });
 
+  final PdfDocument? document;
   final PageController pageController;
   final int pageCount;
   final Map<int, List<String>> reflowCache;
@@ -1532,6 +1625,7 @@ class _PdfReflowBody extends StatelessWidget {
   final List<BookQuote> quotes;
   final ValueChanged<String> onHighlightQuote;
   final ValueChanged<String> onDefineWord;
+  final ValueChanged<String> onTranslateText;
   final VoidCallback onTap;
   final ValueChanged<int> onPageChanged;
   final ValueChanged<int> onJumpToPage;
@@ -1564,6 +1658,105 @@ class _PdfReflowBody extends StatelessWidget {
               color: bg,
               alignment: Alignment.center,
               child: CircularProgressIndicator(color: fg),
+            ),
+          );
+        } else if (paragraphs.isEmpty && document != null) {
+          pageChild = GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTap,
+            child: Container(
+              color: bg,
+              padding: EdgeInsets.fromLTRB(
+                typography.horizontalPadding,
+                84,
+                typography.horizontalPadding,
+                110,
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: Column(
+                    children: <Widget>[
+                      Expanded(
+                        child: Center(
+                          child: Container(
+                            clipBehavior: Clip.antiAlias,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: fg.withValues(alpha: 0.14),
+                              ),
+                            ),
+                            child: ColorFiltered(
+                              colorFilter:
+                                  readingTheme.pageColorFilter ??
+                                  const ColorFilter.mode(
+                                    Colors.transparent,
+                                    BlendMode.dst,
+                                  ),
+                              child: PdfPageView(
+                                document: document!,
+                                pageNumber: pageNumber,
+                                maximumDpi: 150,
+                                decoration: const BoxDecoration(
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: fg.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          'Página ilustrada • Leitura por voz indisponível nesta página',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: fg.withValues(alpha: 0.72),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: <Widget>[
+                          OutlinedButton.icon(
+                            onPressed: pageNumber > 1
+                                ? () => onJumpToPage(pageNumber - 1)
+                                : null,
+                            icon: const Icon(Icons.chevron_left_rounded),
+                            label: Text(
+                              pageNumber > 1
+                                  ? 'Pág. ${pageNumber - 1}'
+                                  : 'Anterior',
+                            ),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: pageNumber < pageCount
+                                ? () => onJumpToPage(pageNumber + 1)
+                                : null,
+                            icon: const Icon(Icons.chevron_right_rounded),
+                            label: Text(
+                              pageNumber < pageCount
+                                  ? 'Pág. ${pageNumber + 1}'
+                                  : 'Próxima',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           );
         } else if (paragraphs.isEmpty) {
@@ -1614,6 +1807,7 @@ class _PdfReflowBody extends StatelessWidget {
           pageChild = ReaderSelectableRegion(
             onHighlightQuote: onHighlightQuote,
             onDefineWord: onDefineWord,
+            onTranslateText: onTranslateText,
             onShortTapUp: (_) => onTap(),
             child: Container(
               color: bg,
@@ -1690,6 +1884,7 @@ class _PdfReflowBody extends StatelessWidget {
           controller: pageController,
           index: index,
           enabled: typography.pageTurnAnimation,
+          pageBackgroundColor: bg,
           child: pageChild,
         );
       },

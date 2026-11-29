@@ -22,15 +22,21 @@ class PixelReaderApp extends StatelessWidget {
     return AnimatedBuilder(
       animation: settingsController,
       builder: (context, _) {
+        final style = settingsController.appThemeStyle;
+        final lightTheme =
+            style == AppThemeStyle.day ? AppTheme.day() : AppTheme.light();
         return MaterialApp(
           title: 'PixelReader',
           debugShowCheckedModeBanner: false,
-          theme: AppTheme.light(),
+          theme: lightTheme,
           darkTheme: AppTheme.dark(),
           themeMode: settingsController.appThemeMode,
           builder: (context, child) {
             if (child == null) return const SizedBox.shrink();
-            if (Theme.of(context).brightness == Brightness.light) {
+            final usePaperTexture =
+                style != AppThemeStyle.day &&
+                Theme.of(context).brightness == Brightness.light;
+            if (usePaperTexture) {
               return PaperTextureOverlay(child: child);
             }
             return child;

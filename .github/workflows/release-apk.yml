@@ -17,6 +17,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Java 17
         uses: actions/setup-java@v5
@@ -68,6 +70,21 @@ jobs:
       - name: Prepare release artifact
         run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/PixelReader-arm64.apk
 
+      - name: Generate release notes
+        run: |
+          prev_tag=$(git tag --list 'v*' --sort=-version:refname | head -n 1 || true)
+          if [ -n "$prev_tag" ]; then
+            range="${prev_tag}..HEAD"
+          else
+            range="-n 5"
+          fi
+          git log $range --no-merges --pretty=format:'%s' \
+            | sed -E 's/^(feat|fix|docs|chore|refactor|test|perf|ci)(\([^)]+\))?:\s*//' \
+            | sed 's/^/- /' > release_notes.md || true
+          if [ ! -s release_notes.md ]; then
+            printf '%s\n' '- Melhorias gerais, correções e estabilidade na leitura.' > release_notes.md
+          fi
+
       - name: Publish Release to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
@@ -76,5 +93,6 @@ jobs:
           draft: false
           prerelease: false
           make_latest: 'true'
-          generate_release_notes: true
+          generate_release_notes: false
+          body_path: release_notes.md
           files: build/app/outputs/flutter-apk/PixelReader-arm64.apk

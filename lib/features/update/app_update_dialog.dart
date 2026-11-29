@@ -2,6 +2,36 @@ import 'package:flutter/material.dart';
 
 import '../../core/services/app_update_service.dart';
 
+/// Remove links automáticos de "Full Changelog" e limpa marcadores Markdown
+/// para exibir notas legíveis nos diálogos de atualização.
+String formatReleaseNotesForDisplay(String raw) {
+  final lines = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
+  final cleaned = <String>[];
+
+  for (final line in lines) {
+    var trimmed = line.trim();
+    if (trimmed.isEmpty) continue;
+    if (RegExp(
+      r'^\*{0,2}Full Changelog\*{0,2}:',
+      caseSensitive: false,
+    ).hasMatch(trimmed)) {
+      continue;
+    }
+    if (RegExp(r'^#{1,3}\s*').hasMatch(trimmed)) {
+      trimmed = trimmed.replaceFirst(RegExp(r'^#{1,3}\s*'), '');
+    }
+    trimmed = trimmed.replaceAll('**', '');
+    if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
+      trimmed = '• ${trimmed.substring(2).trim()}';
+    }
+    if (trimmed.isNotEmpty) {
+      cleaned.add(trimmed);
+    }
+  }
+
+  return cleaned.join('\n').trim();
+}
+
 enum _UpdateDialogPhase { ready, downloading, permissionRequired, error }
 
 /// Diálogo exibido quando uma nova versão do PixelReader está disponível no GitHub Releases.
@@ -87,9 +117,10 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final update = widget.updateInfo;
-    final notes = update.releaseNotes.trim().isEmpty
-        ? 'Nova build disponível no GitHub Releases (${update.assetName}).'
-        : update.releaseNotes.trim();
+    final formattedNotes = formatReleaseNotesForDisplay(update.releaseNotes);
+    final notes = formattedNotes.isEmpty
+        ? 'Nova versão disponível (${update.assetName}) com melhorias e correções na leitura.'
+        : formattedNotes;
 
     final bodyText = switch (_phase) {
       _UpdateDialogPhase.ready => notes,
@@ -231,9 +262,10 @@ class WhatsNewDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final notes = info.releaseNotes.trim().isEmpty
+    final formattedNotes = formatReleaseNotesForDisplay(info.releaseNotes);
+    final notes = formattedNotes.isEmpty
         ? 'Melhorias de desempenho, estabilidade e refinamentos na leitura.'
-        : info.releaseNotes.trim();
+        : formattedNotes;
 
     return AlertDialog(
       titlePadding: const EdgeInsets.fromLTRB(24, 20, 24, 8),

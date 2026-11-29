@@ -11,6 +11,7 @@ import '../../core/services/cover_service.dart';
 import '../../core/services/epub_parser.dart';
 import '../../core/services/tts_service.dart';
 import '../../core/services/tts_text_chunker.dart';
+import '../../core/services/volume_key_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/book.dart';
 import '../../models/reader_typography.dart';
@@ -24,11 +25,14 @@ import 'widgets/reader_appearance_sheet.dart';
 import 'widgets/reader_orientation_sheet.dart';
 import 'widgets/reader_page_turn_transition.dart';
 import 'widgets/reader_tts_bar.dart';
+import 'widgets/translation_sheet.dart';
 
 enum _EpubMenuAction {
-  ttsSettings,
+  listen,
+  appearance,
   annotations,
   dictionary,
+  translate,
   orientation,
   favorite,
 }
@@ -89,13 +93,18 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
   List<BookQuote> _quotes = const <BookQuote>[];
   Timer? _saveDebounce;
 
-  // Cache de paginação do capítulo atual
+  // Cache de paginação do capítulo atual e capítulos recentes
+  final Map<int, List<EpubPage>> _chapterPagesCache = <int, List<EpubPage>>{};
   int? _cachedChapterIndex;
   double? _cachedWidth;
   double? _cachedHeight;
   TextScaler? _cachedTextScaler;
   ReaderTypographySettings? _cachedTypography;
   List<EpubPage> _cachedPages = const <EpubPage>[];
+  bool? _lockedIsLandscape;
+  double? _lockedTopInset;
+  double? _lockedBottomInset;
+  StreamSubscription<VolumeKeyDirection>? _volumeKeySub;
 
   @override
   void initState() {
@@ -121,7 +130,28 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
     }
     TtsService.instance.ensureListening();
     TtsService.instance.addListener(_onTtsChanged);
+    _volumeKeySub = VolumeKeyService.instance.events.listen(_onVolumeKey);
+    _syncVolumeKeyInterception();
     _loadAnnotations();
+  }
+
+  void _syncVolumeKeyInterception() {
+    VolumeKeyService.instance.setEnabled(
+      _isReady && !_showControls && !_showSearchBar,
+    );
+  }
+
+  void _onVolumeKey(VolumeKeyDirection direction) {
+    if (!mounted || !_isReady || _showControls || _showSearchBar) return;
+    if (direction == VolumeKeyDirection.next) {
+      _goToNextPage(
+        hasPrevChapter: _currentChapter > 1,
+        hasNextChapter: _currentChapter < _chapterCount,
+        pageCount: _cachedPages.length,
+      );
+    } else {
+      _goToPreviousPage(hasPrevChapter: _currentChapter > 1);
+    }
   }
 
   Future<void> _loadAnnotations() async {
@@ -157,7 +187,8 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
           break;
         }
       }
-      if (match != null && match.id != null) {
+      final wasBookmarked = match != null && match.id != null;
+      if (wasBookmarked) {
         await AppDatabase.instance.deleteBookmark(match.id!);
       } else {
         final chapterTitle = (_bookData != null &&
@@ -186,6 +217,17 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
         setState(() {
           _bookmarks = refreshed;
         });
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(milliseconds: 1800),
+              content: Text(
+                wasBookmarked ? 'Marcador removido' : 'Capítulo marcado',
+              ),
+            ),
+          );
       }
       return refreshed;
     } catch (_) {
@@ -313,6 +355,8 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
 
   @override
   void dispose() {
+    _volumeKeySub?.cancel();
+    VolumeKeyService.instance.setEnabled(false);
     TtsService.instance.removeListener(_onTtsChanged);
     _saveDebounce?.cancel();
     _pageController?.dispose();
@@ -336,6 +380,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
         _isLoading = false;
         _isReady = total > 0;
       });
+      _syncVolumeKeyInterception();
       if (total > 0) {
         _persistProgress();
       }
@@ -353,6 +398,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
     setState(() {
       _showControls = !_showControls;
     });
+    _syncVolumeKeyInterception();
     SystemChrome.setEnabledSystemUIMode(
       _showControls ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky,
     );
@@ -402,9 +448,13 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
   }) {
     if (!_isReady || _chapterCount <= 0) return;
     final target = chapterNumber.clamp(1, _chapterCount);
+    if (target == _currentChapter && !_pendingOpenLastPage && !openAtLastPage) {
+      return;
+    }
     if (recordHistory) {
       _jumpHistory.recordJump(fromPage: _currentChapter, toPage: target);
     }
+    _isTransitioningChapter = true;
     setState(() {
       _currentChapter = target;
       _currentPageInChapter = 0;
@@ -413,6 +463,9 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
       _cachedChapterIndex = null;
     });
     _scheduleSaveProgress();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _isTransitioningChapter = false;
+    });
   }
 
   void _jumpBack() {
@@ -422,6 +475,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
   }
 
   void _goToPreviousPage({required bool hasPrevChapter}) {
+    if (_isTransitioningChapter) return;
     final animated = widget.settingsController.typography.pageTurnAnimation;
     if (_currentPageInChapter > 0) {
       final targetViewIndex =
@@ -441,6 +495,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
     required bool hasNextChapter,
     required int pageCount,
   }) {
+    if (_isTransitioningChapter) return;
     final animated = widget.settingsController.typography.pageTurnAnimation;
     if (_currentPageInChapter < pageCount - 1) {
       final targetViewIndex =
@@ -479,6 +534,20 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
 
     final chapters = _bookData!.chapters;
     final startIndex = (_currentChapter - 1).clamp(0, chapters.length - 1);
+    final currentHasText = chapters[startIndex].blocks.any(
+      (block) => block.plainText.trim().isNotEmpty,
+    );
+    if (!currentHasText) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Esta página contém apenas imagem; avance para um capítulo com texto para ouvir.',
+          ),
+        ),
+      );
+      return;
+    }
     final allChunks = <TtsChunk>[];
 
     for (var i = startIndex; i < chapters.length; i++) {
@@ -560,13 +629,24 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
     final previousPageCount = _cachedPages.length;
     final previousPageIndex = _currentPageInChapter;
 
-    final pages = EpubPaginator.paginateChapter(
-      chapter,
-      maxWidth: contentWidth,
-      maxHeight: contentHeight,
-      typography: typography,
-      textScaler: textScaler,
-    );
+    if (layoutChanged) {
+      _chapterPagesCache.clear();
+    }
+
+    var pages = _chapterPagesCache[_currentChapter];
+    if (pages == null) {
+      pages = EpubPaginator.paginateChapter(
+        chapter,
+        maxWidth: contentWidth,
+        maxHeight: contentHeight,
+        typography: typography,
+        textScaler: textScaler,
+      );
+      if (_chapterPagesCache.length >= 12) {
+        _chapterPagesCache.remove(_chapterPagesCache.keys.first);
+      }
+      _chapterPagesCache[_currentChapter] = pages;
+    }
 
     int targetPage;
     if (_pendingOpenLastPage) {
@@ -601,8 +681,14 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
     final hasPrevChapter = _currentChapter > 1;
     final targetViewIndex = targetPage + (hasPrevChapter ? 1 : 0);
 
-    if (_pageController == null) {
+    if (_pageController == null || chapterChanged) {
+      final oldController = _pageController;
       _pageController = PageController(initialPage: targetViewIndex);
+      if (oldController != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          oldController.dispose();
+        });
+      }
     } else if (_pageController!.hasClients) {
       _isTransitioningChapter = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -920,6 +1006,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
                         _showSearchBar = false;
                         _searchMatches = const <_EpubSearchMatch>[];
                       });
+                      _syncVolumeKeyInterception();
                     },
                   ),
                 )
@@ -936,6 +1023,13 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
                     orientation: _orientation,
                     readingTheme: readingTheme,
                     isTtsActive: isTtsActive,
+                    canListen: isTtsActive ||
+                        (_bookData != null &&
+                            _currentChapter >= 1 &&
+                            _currentChapter <= _bookData!.chapters.length &&
+                            _bookData!.chapters[_currentChapter - 1].blocks.any(
+                              (b) => b.plainText.trim().isNotEmpty,
+                            )),
                     onBack: () => Navigator.of(context).pop(),
                     onToggleBookmark: () {
                       _toggleCurrentBookmark();
@@ -943,16 +1037,14 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
                     onOpenAnnotations: _openAnnotationsSheet,
                     onOpenDictionary: () =>
                         DictionarySheet.show(context, initialWord: ''),
-                    onOpenTtsSettings: () => ReaderTtsSettingsSheet.show(
-                      context,
-                      settingsController: widget.settingsController,
-                    ),
+                    onOpenTranslate: () => TranslationSheet.show(context),
                     onToggleTts: _handleListenPressed,
                     onOpenSearch: () {
                       setState(() {
                         _showSearchBar = true;
                         _showControls = true;
                       });
+                      _syncVolumeKeyInterception();
                     },
                     onOpenChapters: _openChaptersSheet,
                     onOpenAppearance: () => ReaderAppearanceSheet.show(
@@ -1107,13 +1199,24 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
     final safePadding = MediaQuery.paddingOf(context);
     final viewPadding = MediaQuery.viewPaddingOf(context);
     final textScaler = MediaQuery.textScalerOf(context);
-    final topInset = math.max(safePadding.top, viewPadding.top) + 20.0;
-    final bottomInset = math.max(safePadding.bottom, viewPadding.bottom) + 42.0;
+    final measuredTop = math.max(safePadding.top, viewPadding.top) + 20.0;
+    final measuredBottom = math.max(safePadding.bottom, viewPadding.bottom) + 42.0;
     final textAlign =
         typography.justified ? TextAlign.justify : TextAlign.start;
 
     return LayoutBuilder(
       builder: (context, constraints) {
+        final isLandscape = constraints.maxWidth > constraints.maxHeight;
+        if (_lockedIsLandscape != isLandscape) {
+          _lockedIsLandscape = isLandscape;
+          _lockedTopInset = null;
+          _lockedBottomInset = null;
+        }
+        final topInset = math.max(_lockedTopInset ?? 0.0, measuredTop);
+        final bottomInset = math.max(_lockedBottomInset ?? 0.0, measuredBottom);
+        _lockedTopInset = topInset;
+        _lockedBottomInset = bottomInset;
+
         final contentWidth = math.min(
           680.0,
           math.max(120.0, constraints.maxWidth - typography.horizontalPadding * 2),
@@ -1144,6 +1247,10 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
                 context,
                 initialWord: selected,
               ),
+              onTranslateText: (selected) => TranslationSheet.show(
+                context,
+                initialText: selected,
+              ),
               onShortTapUp: (localPosition) {
                 final dx = localPosition.dx;
                 if (dx < constraints.maxWidth * 0.20) {
@@ -1159,6 +1266,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
                 }
               },
               child: PageView.builder(
+                key: ValueKey<int>(_currentChapter),
                 controller: _pageController,
                 itemCount: totalItems,
                 onPageChanged: (viewIndex) {
@@ -1207,6 +1315,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
                     controller: _pageController!,
                     index: viewIndex,
                     enabled: typography.pageTurnAnimation,
+                    pageBackgroundColor: pageBg,
                     child: Container(
                       color: pageBg,
                       padding: EdgeInsets.fromLTRB(
@@ -1231,6 +1340,10 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
                                   textColor: pageText,
                                   typography: typography,
                                   textAlign: textAlign,
+                                  maxImageHeight: math.min(
+                                    contentHeight * 0.72,
+                                    420.0,
+                                  ),
                                   chapterQuotes: _quotes
                                       .where((q) => q.pageNumber == _currentChapter)
                                       .toList(growable: false),
@@ -1284,8 +1397,29 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
     required Color textColor,
     required ReaderTypographySettings typography,
     required TextAlign textAlign,
+    required double maxImageHeight,
     required List<BookQuote> chapterQuotes,
   }) {
+    if (block.type == EpubBlockType.image && block.imageBytes != null) {
+      final bottomPad = isLastOnPage ? 0.0 : typography.paragraphSpacing;
+      return Padding(
+        padding: EdgeInsets.only(bottom: bottomPad),
+        child: Center(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxImageHeight),
+              child: Image.memory(
+                block.imageBytes!,
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     final baseStyle = typography.toBaseTextStyle(color: textColor);
 
     if (block.type == EpubBlockType.heading1 ||
@@ -1367,11 +1501,12 @@ class _EpubTopBar extends StatelessWidget {
     required this.orientation,
     required this.readingTheme,
     required this.isTtsActive,
+    required this.canListen,
     required this.onBack,
     required this.onToggleBookmark,
     required this.onOpenAnnotations,
     required this.onOpenDictionary,
-    required this.onOpenTtsSettings,
+    required this.onOpenTranslate,
     required this.onToggleTts,
     required this.onOpenSearch,
     required this.onOpenChapters,
@@ -1387,11 +1522,12 @@ class _EpubTopBar extends StatelessWidget {
   final ReaderOrientation orientation;
   final ReadingTheme readingTheme;
   final bool isTtsActive;
+  final bool canListen;
   final VoidCallback onBack;
   final VoidCallback onToggleBookmark;
   final VoidCallback onOpenAnnotations;
   final VoidCallback onOpenDictionary;
-  final VoidCallback onOpenTtsSettings;
+  final VoidCallback onOpenTranslate;
   final VoidCallback onToggleTts;
   final VoidCallback onOpenSearch;
   final VoidCallback onOpenChapters;
@@ -1446,31 +1582,6 @@ class _EpubTopBar extends StatelessWidget {
               ),
               IconButton(
                 visualDensity: VisualDensity.compact,
-                tooltip: 'Ouvir livro (voz)',
-                onPressed: isReady ? onToggleTts : null,
-                icon: Icon(
-                  Icons.headphones_rounded,
-                  color: isTtsActive
-                      ? Theme.of(context).colorScheme.primary
-                      : fg,
-                ),
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: 'Aparência (Fonte e Layout)',
-                onPressed: onOpenAppearance,
-                icon: Text(
-                  'Aa',
-                  style: TextStyle(
-                    fontFamily: 'serif',
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                    color: fg,
-                  ),
-                ),
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
                 tooltip: 'Buscar no livro',
                 onPressed: isReady ? onOpenSearch : null,
                 icon: Icon(Icons.search_rounded, color: fg),
@@ -1486,12 +1597,16 @@ class _EpubTopBar extends StatelessWidget {
                 icon: Icon(Icons.more_vert_rounded, color: fg),
                 onSelected: (action) {
                   switch (action) {
-                    case _EpubMenuAction.ttsSettings:
-                      onOpenTtsSettings();
+                    case _EpubMenuAction.listen:
+                      onToggleTts();
+                    case _EpubMenuAction.appearance:
+                      onOpenAppearance();
                     case _EpubMenuAction.annotations:
                       onOpenAnnotations();
                     case _EpubMenuAction.dictionary:
                       onOpenDictionary();
+                    case _EpubMenuAction.translate:
+                      onOpenTranslate();
                     case _EpubMenuAction.orientation:
                       onSelectOrientation();
                     case _EpubMenuAction.favorite:
@@ -1499,13 +1614,38 @@ class _EpubTopBar extends StatelessWidget {
                   }
                 },
                 itemBuilder: (context) => <PopupMenuEntry<_EpubMenuAction>>[
-                  const PopupMenuItem<_EpubMenuAction>(
-                    value: _EpubMenuAction.ttsSettings,
+                  PopupMenuItem<_EpubMenuAction>(
+                    value: _EpubMenuAction.listen,
+                    enabled: isReady && canListen,
                     child: Row(
                       children: <Widget>[
-                        Icon(Icons.record_voice_over_outlined, size: 20),
+                        Icon(
+                          Icons.headphones_rounded,
+                          size: 20,
+                          color: isTtsActive
+                              ? Theme.of(context).colorScheme.primary
+                              : null,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            !canListen
+                                ? 'Ouvir livro (página sem texto)'
+                                : isTtsActive
+                                    ? 'Pausar / Retomar voz'
+                                    : 'Ouvir livro (voz)',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem<_EpubMenuAction>(
+                    value: _EpubMenuAction.appearance,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(Icons.text_fields_rounded, size: 20),
                         SizedBox(width: 10),
-                        Text('Vozes e ritmo'),
+                        Text('Fonte e layout (Aa)'),
                       ],
                     ),
                   ),
@@ -1526,6 +1666,16 @@ class _EpubTopBar extends StatelessWidget {
                         Icon(Icons.menu_book_outlined, size: 20),
                         SizedBox(width: 10),
                         Text('Dicionário'),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem<_EpubMenuAction>(
+                    value: _EpubMenuAction.translate,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(Icons.translate_rounded, size: 20),
+                        SizedBox(width: 10),
+                        Text('Traduzir'),
                       ],
                     ),
                   ),

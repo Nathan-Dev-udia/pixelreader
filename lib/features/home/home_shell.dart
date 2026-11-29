@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -6,6 +7,8 @@ import 'package:flutter/material.dart';
 import '../../controllers/library_controller.dart';
 import '../../controllers/settings_controller.dart';
 import '../../core/services/app_update_service.dart';
+import '../../core/services/tts_service.dart';
+import '../../models/book.dart';
 import '../folders/folders_screen.dart';
 import '../library/library_screen.dart';
 import '../settings/settings_screen.dart';
@@ -32,13 +35,54 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   final AppUpdateService _updateService = AppUpdateService();
   int _selectedIndex = 0;
+  String? _lastSavedTtsBookPath;
+  int _lastSavedTtsPage = -1;
 
   @override
   void initState() {
     super.initState();
+    TtsService.instance.ensureListening();
+    TtsService.instance.addListener(_onGlobalTtsChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkAppUpdatesOnStartup();
     });
+  }
+
+  @override
+  void dispose() {
+    TtsService.instance.removeListener(_onGlobalTtsChanged);
+    super.dispose();
+  }
+
+  void _onGlobalTtsChanged() {
+    final ttsState = TtsService.instance.state;
+    if (!ttsState.isActive ||
+        ttsState.status == TtsStatus.error ||
+        ttsState.bookPath == null ||
+        ttsState.pageNumber <= 0) {
+      return;
+    }
+    if (ttsState.bookPath == _lastSavedTtsBookPath &&
+        ttsState.pageNumber == _lastSavedTtsPage) {
+      return;
+    }
+    _lastSavedTtsBookPath = ttsState.bookPath;
+    _lastSavedTtsPage = ttsState.pageNumber;
+
+    Book? existingBook;
+    for (final item in widget.libraryController.allBooks) {
+      if (item.path == ttsState.bookPath) {
+        existingBook = item;
+        break;
+      }
+    }
+    unawaited(
+      widget.libraryController.updateReadingProgress(
+        path: ttsState.bookPath!,
+        currentPage: ttsState.pageNumber,
+        pageCount: existingBook?.pageCount ?? 0,
+      ),
+    );
   }
 
   Future<void> _checkAppUpdatesOnStartup() async {

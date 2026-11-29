@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.KeyEvent
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -21,6 +22,8 @@ class MainActivity : FlutterActivity() {
         private const val UPDATER_CHANNEL = "com.example.pixelreader/updater"
         private const val TTS_CHANNEL = "com.example.pixelreader/tts"
         private const val TTS_EVENTS_CHANNEL = "com.example.pixelreader/tts_events"
+        private const val VOLUME_KEYS_CHANNEL = "com.example.pixelreader/volume_keys"
+        private const val VOLUME_KEYS_EVENTS_CHANNEL = "com.example.pixelreader/volume_keys_events"
         private const val REQ_INSTALL_PERMISSION = 4203
     }
 
@@ -28,6 +31,10 @@ class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingInstallResult: MethodChannel.Result? = null
     private var pendingInstallApkPath: String? = null
+    @Volatile
+    private var interceptVolumeKeys: Boolean = false
+    @Volatile
+    private var volumeKeyEventSink: EventChannel.EventSink? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -62,6 +69,48 @@ class MainActivity : FlutterActivity() {
                     TtsPlaybackService.eventSink = null
                 }
             })
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, VOLUME_KEYS_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "setInterceptVolumeKeys" -> {
+                        interceptVolumeKeys = call.argument<Boolean>("enabled") ?: false
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, VOLUME_KEYS_EVENTS_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    volumeKeyEventSink = events
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    volumeKeyEventSink = null
+                }
+            })
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (interceptVolumeKeys &&
+            (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+                event.keyCode == KeyEvent.KEYCODE_VOLUME_UP)
+        ) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                val payload = if (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                    "volume_down"
+                } else {
+                    "volume_up"
+                }
+                mainHandler.post {
+                    volumeKeyEventSink?.success(payload)
+                }
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun handleTtsMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -280,6 +329,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        interceptVolumeKeys = false
+        volumeKeyEventSink = null
         TtsPlaybackService.eventSink = null
         executor.shutdown()
         super.onDestroy()

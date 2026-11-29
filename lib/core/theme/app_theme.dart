@@ -1,5 +1,27 @@
 import 'package:flutter/material.dart';
 
+/// Opções de aparência geral do aplicativo.
+enum AppThemeStyle {
+  system('system', 'Sistema'),
+  day('day', 'Dia'),
+  paper('paper', 'Papel'),
+  dark('dark', 'Escuro');
+
+  const AppThemeStyle(this.storageKey, this.label);
+
+  final String storageKey;
+  final String label;
+
+  static AppThemeStyle fromKey(String? key) {
+    return switch (key?.trim()) {
+      'day' => AppThemeStyle.day,
+      'paper' || 'light' => AppThemeStyle.paper,
+      'dark' => AppThemeStyle.dark,
+      _ => AppThemeStyle.system,
+    };
+  }
+}
+
 /// Modos de visualização disponíveis para a biblioteca.
 enum LibraryViewMode {
   grid('grid', 'Grade'),
@@ -146,6 +168,14 @@ abstract final class AppTheme {
   static const Color _paperAccent = Color(0xFF0E6E85);
   static const Color _paperOutline = Color(0xFFD2C0A2);
 
+  static const Color _dayBg = Color(0xFFFFFFFF);
+  static const Color _daySurface = Color(0xFFF1F5F9);
+  static const Color _dayCard = Color(0xFFF6F8FB);
+  static const Color _dayText = Color(0xFF141923);
+  static const Color _dayMuted = Color(0xFF5A6577);
+  static const Color _dayAccent = Color(0xFF0E6E85);
+  static const Color _dayOutline = Color(0xFFD8E0EA);
+
   static const Color _darkBg = Color(0xFF121722);
   static const Color _darkSurface = Color(0xFF182030);
   static const Color _darkCard = Color(0xFF1E283B);
@@ -176,6 +206,32 @@ abstract final class AppTheme {
       cardBg: _paperCard,
       mutedText: _paperMuted,
       dividerColor: _paperOutline,
+    );
+  }
+
+  /// Tema diurno claro e nítido (branco puro, sem tom amarelado de papel).
+  static ThemeData day() {
+    final colorScheme = const ColorScheme.light(
+      primary: _dayAccent,
+      onPrimary: Colors.white,
+      secondary: Color(0xFF6B4E9B),
+      onSecondary: Colors.white,
+      surface: _dayBg,
+      onSurface: _dayText,
+      surfaceContainerLowest: _dayBg,
+      surfaceContainerLow: _daySurface,
+      surfaceContainer: _dayCard,
+      surfaceContainerHigh: Color(0xFFE6ECF3),
+      outline: _dayOutline,
+      outlineVariant: Color(0xFFE2E8F0),
+    );
+
+    return _buildTheme(
+      colorScheme: colorScheme,
+      scaffoldBg: _dayBg,
+      cardBg: _dayCard,
+      mutedText: _dayMuted,
+      dividerColor: _dayOutline,
     );
   }
 

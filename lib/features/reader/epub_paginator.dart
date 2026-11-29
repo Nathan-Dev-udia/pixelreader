@@ -33,11 +33,42 @@ class EpubPaginator {
     var currentBlocks = <EpubBlock>[];
     var usedHeight = 0.0;
 
-    final pending = List<EpubBlock>.of(chapter.blocks);
+    final pending = _prepareBlocksForPagination(chapter.blocks);
     var cursor = 0;
+    var safetyCounter = 0;
+    final maxIterations = math.max(5000, pending.length * 40);
 
     while (cursor < pending.length) {
+      if (++safetyCounter > maxIterations) {
+        for (var i = cursor; i < pending.length; i++) {
+          if (currentBlocks.isNotEmpty) {
+            pages.add(EpubPage(currentBlocks));
+            currentBlocks = <EpubBlock>[];
+          }
+          pages.add(EpubPage(<EpubBlock>[pending[i]]));
+        }
+        break;
+      }
+
       final block = pending[cursor];
+      if (block.type == EpubBlockType.image) {
+        final bottomPadding = typography.paragraphSpacing;
+        final estimatedHeight = currentBlocks.isEmpty
+            ? math.min(safeHeight * 0.72, 420.0)
+            : math.min(safeHeight * 0.45, 240.0);
+        if (currentBlocks.isNotEmpty &&
+            usedHeight + estimatedHeight > safeHeight) {
+          pages.add(EpubPage(currentBlocks));
+          currentBlocks = <EpubBlock>[];
+          usedHeight = 0.0;
+          continue;
+        }
+        currentBlocks.add(block);
+        usedHeight += estimatedHeight + bottomPadding;
+        cursor++;
+        continue;
+      }
+
       final isHeading = block.type == EpubBlockType.heading1 ||
           block.type == EpubBlockType.heading2;
       final isQuote = block.type == EpubBlockType.quote;
@@ -84,7 +115,9 @@ class EpubPaginator {
           textScaler: textScaler,
         );
 
-        if (split != null) {
+        if (split != null &&
+            split.tail.map((r) => r.text.length).fold<int>(0, (a, b) => a + b) <
+                block.plainText.length) {
           currentBlocks.add(EpubBlock(type: block.type, runs: split.head));
           pages.add(EpubPage(currentBlocks));
           currentBlocks = <EpubBlock>[];
@@ -115,7 +148,9 @@ class EpubPaginator {
           textScaler: textScaler,
           forceProgress: true,
         );
-        if (split != null) {
+        if (split != null &&
+            split.tail.map((r) => r.text.length).fold<int>(0, (a, b) => a + b) <
+                block.plainText.length) {
           pages.add(
             EpubPage(<EpubBlock>[
               EpubBlock(type: block.type, runs: split.head),
@@ -273,6 +308,100 @@ class EpubPaginator {
     );
     painter.layout(maxWidth: maxWidth);
     return painter;
+  }
+
+  static List<EpubBlock> _prepareBlocksForPagination(List<EpubBlock> rawBlocks) {
+    final result = <EpubBlock>[];
+    for (final block in rawBlocks) {
+      if (block.type == EpubBlockType.image ||
+          block.type == EpubBlockType.heading1 ||
+          block.type == EpubBlockType.heading2) {
+        result.add(block);
+        continue;
+      }
+      final text = block.plainText;
+      if (text.length <= 800) {
+        result.add(block);
+        continue;
+      }
+
+      if (text.contains('\n')) {
+        result.addAll(_splitBlockAtNewlines(block));
+      } else if (text.length > 2200) {
+        result.addAll(_splitHugeBlockByLength(block, targetChars: 1600));
+      } else {
+        result.add(block);
+      }
+    }
+    return result;
+  }
+
+  static List<EpubBlock> _splitBlockAtNewlines(EpubBlock block) {
+    final segments = <List<EpubTextRun>>[];
+    var current = <EpubTextRun>[];
+
+    for (final run in block.runs) {
+      if (!run.text.contains('\n')) {
+        current.add(run);
+        continue;
+      }
+      final parts = run.text.split('\n');
+      for (var i = 0; i < parts.length; i++) {
+        if (parts[i].isNotEmpty) {
+          current.add(EpubTextRun(parts[i], bold: run.bold, italic: run.italic));
+        }
+        if (i < parts.length - 1) {
+          if (current.isNotEmpty) {
+            segments.add(_trimTrailingSpace(_trimLeadingSpace(current)));
+            current = <EpubTextRun>[];
+          }
+        }
+      }
+    }
+    if (current.isNotEmpty) {
+      segments.add(_trimTrailingSpace(_trimLeadingSpace(current)));
+    }
+
+    final output = <EpubBlock>[];
+    for (final seg in segments) {
+      if (seg.isEmpty) continue;
+      final subBlock = EpubBlock(type: block.type, runs: seg);
+      if (subBlock.plainText.length > 2200) {
+        output.addAll(_splitHugeBlockByLength(subBlock, targetChars: 1600));
+      } else {
+        output.add(subBlock);
+      }
+    }
+    return output.isEmpty ? <EpubBlock>[block] : output;
+  }
+
+  static List<EpubBlock> _splitHugeBlockByLength(
+    EpubBlock block, {
+    required int targetChars,
+  }) {
+    final output = <EpubBlock>[];
+    var remaining = block;
+    while (remaining.plainText.length > targetChars) {
+      final text = remaining.plainText;
+      var splitAt = targetChars.clamp(1, text.length - 1);
+      while (splitAt > 1 && !_isWhitespace(text[splitAt])) {
+        splitAt--;
+      }
+      if (splitAt <= 1) {
+        splitAt = targetChars.clamp(1, text.length - 1);
+      }
+      final parts = _splitRunsAt(remaining.runs, splitAt);
+      if (parts.head.isEmpty || parts.tail.isEmpty) break;
+      final headBlock = EpubBlock(type: remaining.type, runs: parts.head);
+      final tailBlock = EpubBlock(type: remaining.type, runs: parts.tail);
+      if (tailBlock.plainText.length >= remaining.plainText.length) break;
+      output.add(headBlock);
+      remaining = tailBlock;
+    }
+    if (remaining.runs.isNotEmpty) {
+      output.add(remaining);
+    }
+    return output.isEmpty ? <EpubBlock>[block] : output;
   }
 
   static bool _isWhitespace(String ch) {

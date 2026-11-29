@@ -137,7 +137,7 @@ List<BookMetadataCandidate> parseAppleBooksResponse(
 
     final rawDescription = rawItem['description'] as String?;
     final synopsis = rawDescription != null
-        ? _cleanHtmlSynopsis(rawDescription)
+        ? cleanHtmlSynopsis(rawDescription)
         : null;
     final genre = _extractGenres(rawItem['genres'], language: language);
 
@@ -198,7 +198,10 @@ List<BookMetadataCandidate> parseGoogleBooksResponse(String body) {
       }
     }
 
-    final synopsis = (info['description'] as String?)?.trim();
+    final rawSynopsis = (info['description'] as String?)?.trim();
+    final synopsis = rawSynopsis != null && rawSynopsis.isNotEmpty
+        ? cleanHtmlSynopsis(rawSynopsis)
+        : null;
     final rawLanguage = (info['language'] as String?)?.trim();
     final language =
         (rawLanguage != null && rawLanguage.isNotEmpty) ? rawLanguage : null;
@@ -422,19 +425,48 @@ String _normalizeAppleCoverUrl(String url) {
       .replaceFirst(RegExp(r'/\d+x\d+bb(?=\.)'), '/600x600bb');
 }
 
-String _cleanHtmlSynopsis(String raw) {
-  var text = raw.replaceAll('\u00AD', '');
-  text = text.replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n');
-  text = text.replaceAll(RegExp(r'</p>', caseSensitive: false), '\n');
-  text = text.replaceAll(RegExp(r'<[^>]+>'), '');
-  text = text
+String _decodeHtmlEntitiesPass(String input) {
+  var result = input
       .replaceAll('&nbsp;', ' ')
-      .replaceAll('&amp;', '&')
       .replaceAll('&quot;', '"')
       .replaceAll('&#39;', "'")
       .replaceAll('&apos;', "'")
       .replaceAll('&lt;', '<')
-      .replaceAll('&gt;', '>');
+      .replaceAll('&gt;', '>')
+      .replaceAll('&mdash;', '—')
+      .replaceAll('&ndash;', '–')
+      .replaceAll('&hellip;', '…')
+      .replaceAll('&ldquo;', '“')
+      .replaceAll('&rdquo;', '”')
+      .replaceAll('&lsquo;', '‘')
+      .replaceAll('&rsquo;', '’')
+      .replaceAll('&amp;', '&');
+
+  result = result.replaceAllMapped(RegExp(r'&#(\d+);'), (match) {
+    final code = int.tryParse(match.group(1)!);
+    if (code == null || code <= 0 || code > 0x10FFFF) return match.group(0)!;
+    return String.fromCharCode(code);
+  });
+
+  result = result.replaceAllMapped(
+    RegExp(r'&#x([0-9a-fA-F]+);'),
+    (match) {
+      final code = int.tryParse(match.group(1)!, radix: 16);
+      if (code == null || code <= 0 || code > 0x10FFFF) return match.group(0)!;
+      return String.fromCharCode(code);
+    },
+  );
+  return result;
+}
+
+/// Limpa HTML e decodifica entidades (`&#34;`, `&#x27;`, `&mdash;`, etc.)
+/// em sinopses obtidas de metadados ou EPUBs.
+String cleanHtmlSynopsis(String raw) {
+  var text = raw.replaceAll('\u00AD', '');
+  text = text.replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n');
+  text = text.replaceAll(RegExp(r'</p>', caseSensitive: false), '\n');
+  text = text.replaceAll(RegExp(r'<[^>]+>'), '');
+  text = _decodeHtmlEntitiesPass(_decodeHtmlEntitiesPass(text));
   text = text.replaceAll(RegExp(r'\n{3,}'), '\n\n');
   return text.trim();
 }

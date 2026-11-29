@@ -21,6 +21,7 @@ import 'package:pixelreader/core/services/file_fingerprint.dart';
 import 'package:pixelreader/core/services/google_drive_service.dart';
 import 'package:pixelreader/core/services/piper_voice_manager.dart';
 import 'package:pixelreader/core/services/settings_service.dart';
+import 'package:pixelreader/core/services/translation_service.dart';
 import 'package:pixelreader/core/services/tts_service.dart';
 import 'package:pixelreader/core/services/tts_text_chunker.dart';
 import 'package:pixelreader/core/theme/app_theme.dart';
@@ -210,6 +211,12 @@ void main() {
       await controller.setShelvesGridView(true);
       expect(controller.shelvesGridView, isTrue);
       expect(service.getShelvesGridView(), isTrue);
+
+      await controller.setAppThemeStyle(AppThemeStyle.day);
+      expect(controller.appThemeStyle, AppThemeStyle.day);
+      expect(controller.appThemeMode, ThemeMode.light);
+      expect(service.getAppThemeStyle(), AppThemeStyle.day);
+      expect(AppThemeStyle.fromKey('light'), AppThemeStyle.paper);
     });
   });
 
@@ -729,6 +736,210 @@ void main() {
       expect(find.textContaining('Cap. 1/1 • Pág.'), findsOneWidget);
     });
 
+    test('EpubPaginator handles massive single TOC block with newlines quickly', () {
+      final tocText = List<String>.generate(
+        300,
+        (i) => 'Capítulo ${i + 1}: O Mistério da Página ${i + 10}',
+      ).join('\n');
+      final chapter = EpubChapter(
+        index: 0,
+        title: 'Sumário',
+        blocks: <EpubBlock>[
+          EpubBlock(
+            type: EpubBlockType.paragraph,
+            runs: <EpubTextRun>[EpubTextRun(tocText)],
+          ),
+        ],
+      );
+
+      final pages = EpubPaginator.paginateChapter(
+        chapter,
+        maxWidth: 320,
+        maxHeight: 520,
+        typography: ReaderTypographySettings.defaults,
+      );
+
+      expect(pages.length, greaterThan(5));
+      expect(pages.expand((p) => p.blocks).map((b) => b.plainText).join('\n'), contains('Capítulo 300'));
+    });
+
+    testWidgets('EpubReaderScreen transitions smoothly on rapid swipes and corner taps across chapters', (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final settingsService = await SettingsService.create();
+      final settingsController = SettingsController(settingsService);
+      final libraryController = _MemoryLibraryController(
+        settings: settingsController,
+      );
+
+      final longSumario = List<String>.generate(
+        26,
+        (i) => 'Item do Sumário Número ${i + 1} com título longo',
+      ).join('\n');
+
+      final bookData = EpubBookData(
+        title: 'Saga Teste',
+        author: 'Autor',
+        chapters: <EpubChapter>[
+          EpubChapter(
+            index: 0,
+            title: 'Sumário',
+            blocks: <EpubBlock>[
+              EpubBlock(
+                type: EpubBlockType.paragraph,
+                runs: <EpubTextRun>[EpubTextRun(longSumario)],
+              ),
+            ],
+          ),
+          const EpubChapter(
+            index: 1,
+            title: 'Capítulo 1',
+            blocks: <EpubBlock>[
+              EpubBlock(
+                type: EpubBlockType.paragraph,
+                runs: <EpubTextRun>[EpubTextRun('Texto curto do capítulo 1.')],
+              ),
+            ],
+          ),
+        ],
+      );
+
+      const epubBook = Book(
+        path: '/tmp/saga_teste.epub',
+        title: 'Saga Teste',
+        folderPath: '/tmp',
+        fileSize: 4096,
+        modifiedAt: 1700000000000,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(useMaterial3: true),
+          home: EpubReaderScreen(
+            book: epubBook,
+            settingsController: settingsController,
+            libraryController: libraryController,
+            initialBookData: bookData,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Capítulo 1 de 2'), findsOneWidget);
+
+      // Avança até o capítulo 2 via toques no canto e deslize horizontal
+      final size = tester.getSize(find.byType(PageView));
+      for (var i = 0; i < 6; i++) {
+        if (find.text('Capítulo 2 de 2').evaluate().isNotEmpty) break;
+        await tester.tapAt(Offset(size.width * 0.90, size.height * 0.50));
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.text('Capítulo 2 de 2'), findsOneWidget);
+      expect(find.textContaining('Texto curto do capítulo 1.'), findsOneWidget);
+
+      // Toca rapidamente no canto esquerdo para voltar ao capítulo 1 sem travar
+      for (var i = 0; i < 3; i++) {
+        await tester.tapAt(Offset(size.width * 0.10, size.height * 0.50));
+        await tester.pump(const Duration(milliseconds: 80));
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('Capítulo 1 de 2'), findsOneWidget);
+    });
+
+    testWidgets('EpubReaderScreen keeps exact same pagination when system insets shrink on menu hide', (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final settingsService = await SettingsService.create();
+      final settingsController = SettingsController(settingsService);
+      final libraryController = _MemoryLibraryController(
+        settings: settingsController,
+      );
+
+      final paragraphs = List<String>.generate(
+        24,
+        (i) => 'Parágrafo ${i + 1}: texto de referência para manter o corte exato entre páginas mesmo ao ocultar os menus.',
+      );
+
+      final bookData = EpubBookData(
+        title: 'Livro Estável',
+        author: 'Autor',
+        chapters: <EpubChapter>[
+          EpubChapter(
+            index: 0,
+            title: 'Cap 1',
+            blocks: paragraphs
+                .map(
+                  (p) => EpubBlock(
+                    type: EpubBlockType.paragraph,
+                    runs: <EpubTextRun>[EpubTextRun(p)],
+                  ),
+                )
+                .toList(growable: false),
+          ),
+        ],
+      );
+
+      const stableBook = Book(
+        path: '/tmp/stable_insets.epub',
+        title: 'Livro Estável',
+        folderPath: '/tmp',
+        fileSize: 2048,
+        modifiedAt: 1700000000000,
+      );
+
+      tester.view.padding = const FakeViewPadding(top: 36, bottom: 48);
+      tester.view.viewPadding = const FakeViewPadding(top: 36, bottom: 48);
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(useMaterial3: true),
+          home: EpubReaderScreen(
+            book: stableBook,
+            settingsController: settingsController,
+            libraryController: libraryController,
+            initialBookData: bookData,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Avança para a página 2 ainda com controles visíveis
+      await tester.drag(find.byType(PageView), const Offset(-500, 0));
+      await tester.pumpAndSettle();
+
+      // Registra os textos visíveis da página 2 antes de ocultar o menu
+      final visibleTextsBefore = tester
+          .widgetList<RichText>(
+            find.descendant(
+              of: find.byType(PageView),
+              matching: find.byType(RichText),
+            ),
+          )
+          .map((t) => t.text.toPlainText())
+          .where((s) => s.startsWith('Parágrafo '))
+          .toList(growable: false);
+      expect(visibleTextsBefore, isNotEmpty);
+
+      // Simula perda dos paddings do sistema no modo imersivo + toque para ocultar menu
+      tester.view.padding = FakeViewPadding.zero;
+      tester.view.viewPadding = FakeViewPadding.zero;
+      await tester.tap(find.byType(PageView));
+      await tester.pumpAndSettle();
+
+      final visibleTextsAfter = tester
+          .widgetList<RichText>(
+            find.descendant(
+              of: find.byType(PageView),
+              matching: find.byType(RichText),
+            ),
+          )
+          .map((t) => t.text.toPlainText())
+          .where((s) => s.startsWith('Parágrafo '))
+          .toList(growable: false);
+      expect(visibleTextsAfter, visibleTextsBefore);
+    });
+
     testWidgets('ReaderOrientationSheet fits cleanly in landscape viewport', (tester) async {
       tester.view.physicalSize = const Size(800, 360);
       tester.view.devicePixelRatio = 1.0;
@@ -818,6 +1029,10 @@ void main() {
       expect(
         results.first.coverUrl,
         'https://is1-ssl.mzstatic.com/image/thumb/book/600x600bb.jpg',
+      );
+      expect(
+        cleanHtmlSynopsis('&#34;Este livro&#34; &amp; &#x27;teste&#x27; &mdash; ok'),
+        '"Este livro" & \'teste\' — ok',
       );
     });
 
@@ -1245,8 +1460,21 @@ void main() {
       );
       expect(find.text('Novidades da atualização'), findsOneWidget);
       expect(find.text('O que há de novo'), findsOneWidget);
-      expect(find.text('- Melhorias no leitor EPUB'), findsOneWidget);
+      expect(find.text('• Melhorias no leitor EPUB'), findsOneWidget);
       expect(find.text('Começar a ler'), findsOneWidget);
+
+      expect(
+        formatReleaseNotesForDisplay(
+          '**Full Changelog**: https://github.com/Nathan-Dev-udia/pixelreader/compare/v1.0.4...v1.0.5',
+        ),
+        isEmpty,
+      );
+      expect(
+        formatReleaseNotesForDisplay(
+          '- Nova animação de página\n**Full Changelog**: https://github.com/a/b/compare/v1...v2',
+        ),
+        '• Nova animação de página',
+      );
     });
   });
 
@@ -1857,6 +2085,131 @@ void main() {
       expect((spans[1] as TextSpan).text, 'do destaque');
       expect((spans[1] as TextSpan).style?.backgroundColor, isNotNull);
       expect((spans[2] as TextSpan).text, ' e depois.');
+    });
+
+    test('EpubParser extracts embedded images and EpubPaginator paginates them safely', () {
+      final archive = Archive();
+
+      void addText(String path, String content) {
+        final bytes = utf8.encode(content);
+        archive.addFile(ArchiveFile(path, bytes.length, bytes));
+      }
+
+      addText(
+        'META-INF/container.xml',
+        '''<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>''',
+      );
+
+      addText(
+        'OEBPS/content.opf',
+        '''<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Livro Ilustrado</dc:title>
+    <dc:creator>Autor</dc:creator>
+  </metadata>
+  <manifest>
+    <item id="cov" href="cover.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="img1" href="images/cover.png" media-type="image/png"/>
+  </manifest>
+  <spine>
+    <itemref idref="cov"/>
+    <itemref idref="ch1"/>
+  </spine>
+</package>''',
+      );
+
+      addText(
+        'OEBPS/cover.xhtml',
+        '''<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <body><div><img src="images/cover.png" alt="Capa"/></div></body>
+</html>''',
+      );
+
+      addText(
+        'OEBPS/ch1.xhtml',
+        '''<?xml version="1.0" encoding="utf-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <body>
+    <p>Parágrafo antes da imagem.</p>
+    <p><img src="images/cover.png" alt="Ilustração"/></p>
+  </body>
+</html>''',
+      );
+
+      final fakePng = Uint8List.fromList(<int>[137, 80, 78, 71, 13, 10, 26, 10]);
+      archive.addFile(
+        ArchiveFile('OEBPS/images/cover.png', fakePng.length, fakePng),
+      );
+
+      final zipBytes = Uint8List.fromList(ZipEncoder().encode(archive));
+      final parsed = EpubParser.parseBytes(zipBytes);
+
+      expect(parsed.chapters.length, 2);
+      expect(parsed.chapters[0].blocks.single.type, EpubBlockType.image);
+      expect(parsed.chapters[0].blocks.single.imageBytes, fakePng);
+      expect(parsed.chapters[1].blocks.any((b) => b.type == EpubBlockType.image), isTrue);
+
+      final pages = EpubPaginator.paginateChapter(
+        parsed.chapters[1],
+        maxWidth: 320,
+        maxHeight: 500,
+        typography: ReaderTypographySettings.defaults,
+      );
+      expect(pages, isNotEmpty);
+      expect(
+        pages.expand((p) => p.blocks).any((b) => b.type == EpubBlockType.image),
+        isTrue,
+      );
+    });
+
+    test('TranslationService parses Google Translate JSON and MyMemory fallback', () async {
+      final parsed = parseGoogleTranslateResponse(
+        jsonEncode(<dynamic>[
+          <dynamic>[
+            <dynamic>['It did not start with you.', 'Não começou com você.', null, null, 1],
+          ],
+          null,
+          'pt',
+        ]),
+        originalText: 'Não começou com você.',
+        targetLang: 'en',
+      );
+      expect(parsed, isNotNull);
+      expect(parsed!.translatedText, 'It did not start with you.');
+      expect(parsed.detectedSourceLang, 'pt');
+
+      final fallbackClient = MockClient((request) async {
+        if (request.url.host == 'translate.googleapis.com') {
+          return http.Response('', 503);
+        }
+        if (request.url.host == 'api.mymemory.translated.net') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'responseData': <String, dynamic>{
+                'translatedText': 'Bom dia, mundo!',
+              },
+            }),
+            200,
+            headers: const <String, String>{
+              'content-type': 'application/json; charset=utf-8',
+            },
+          );
+        }
+        return http.Response('', 404);
+      });
+
+      final service = TranslationService(client: fallbackClient);
+      final result = await service.translate('Good morning, world!', targetLang: 'pt');
+      expect(result.translatedText, 'Bom dia, mundo!');
+      expect(result.provider, 'MyMemory');
     });
   });
 }

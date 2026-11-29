@@ -12,6 +12,7 @@ enum EpubBlockType {
   heading2,
   paragraph,
   quote,
+  image,
 }
 
 /// Trecho inline de texto com formatação básica (negrito / itálico).
@@ -27,15 +28,19 @@ class EpubTextRun {
   final bool italic;
 }
 
-/// Bloco de conteúdo (título, parágrafo ou citação) dentro de um capítulo.
+/// Bloco de conteúdo (título, parágrafo, citação ou imagem) dentro de um capítulo.
 class EpubBlock {
   const EpubBlock({
     required this.type,
-    required this.runs,
+    this.runs = const <EpubTextRun>[],
+    this.imageBytes,
+    this.imageAlt,
   });
 
   final EpubBlockType type;
   final List<EpubTextRun> runs;
+  final Uint8List? imageBytes;
+  final String? imageAlt;
 
   String get plainText => runs.map((run) => run.text).join();
 }
@@ -187,7 +192,12 @@ class EpubParser {
       final archiveFile = _findEntry(files, item.href);
       if (archiveFile == null) continue;
       final rawHtml = _decodeUtf8(archiveFile.content as List<int>);
-      final extracted = _extractBlocksFromHtml(rawHtml);
+      final chapterDir = p.posix.dirname(item.href);
+      final extracted = _extractBlocksFromHtml(
+        rawHtml,
+        files: files,
+        chapterDir: chapterDir,
+      );
       if (extracted.blocks.isEmpty) continue;
 
       final chapterIndex = chapters.length;
@@ -430,7 +440,22 @@ class _ExtractedChapterContent {
   final String? inferredTitle;
 }
 
-_ExtractedChapterContent _extractBlocksFromHtml(String rawHtml) {
+String? _extractImageSourceAttr(XmlElement element) {
+  for (final attr in element.attributes) {
+    final local = attr.name.local.toLowerCase();
+    if (local == 'src' || local == 'href') {
+      final val = attr.value.trim();
+      if (val.isNotEmpty) return val;
+    }
+  }
+  return null;
+}
+
+_ExtractedChapterContent _extractBlocksFromHtml(
+  String rawHtml, {
+  Map<String, ArchiveFile> files = const <String, ArchiveFile>{},
+  String chapterDir = '',
+}) {
   final preprocessed = _decodeHtmlEntities(rawHtml, preserveXmlCore: true);
   try {
     final doc = XmlDocument.parse(preprocessed);
@@ -439,10 +464,42 @@ _ExtractedChapterContent _extractBlocksFromHtml(String rawHtml) {
     final blocks = <EpubBlock>[];
     String? headingTitle;
 
+    void tryAddImageElement(XmlElement imgEl) {
+      final rawSrc = _extractImageSourceAttr(imgEl);
+      if (rawSrc == null || rawSrc.isEmpty) return;
+      final cleanSrc = rawSrc.split('#').first.split('?').first.trim();
+      if (cleanSrc.isEmpty || cleanSrc.startsWith('data:')) return;
+      final resolved = _resolveArchivePath(chapterDir, cleanSrc);
+      final file = _findEntry(files, resolved);
+      if (file == null) return;
+      final rawBytes = file.content;
+      if (rawBytes.isEmpty) return;
+      final alt = imgEl.getAttribute('alt')?.trim();
+      blocks.add(
+        EpubBlock(
+          type: EpubBlockType.image,
+          imageBytes: Uint8List.fromList(rawBytes),
+          imageAlt: (alt != null && alt.isNotEmpty) ? alt : null,
+        ),
+      );
+    }
+
     void walkBlock(XmlNode node) {
       if (node is! XmlElement) return;
       final tag = node.name.local.toLowerCase();
-      if (tag == 'script' || tag == 'style' || tag == 'svg' || tag == 'head') {
+      if (tag == 'script' || tag == 'style' || tag == 'head') {
+        return;
+      }
+
+      if (tag == 'img' || tag == 'image') {
+        tryAddImageElement(node);
+        return;
+      }
+
+      if (tag == 'svg') {
+        for (final imgEl in _elementsByLocalName(node, 'image')) {
+          tryAddImageElement(imgEl);
+        }
         return;
       }
 
@@ -470,7 +527,19 @@ _ExtractedChapterContent _extractBlocksFromHtml(String rawHtml) {
         return;
       }
 
-      if (tag == 'p' || tag == 'li') {
+      final hasNestedImages =
+          _elementsByLocalName(node, 'img').isNotEmpty ||
+          _elementsByLocalName(node, 'image').isNotEmpty;
+
+      if (tag == 'p' || tag == 'li' || tag == 'figcaption') {
+        if (hasNestedImages) {
+          for (final imgEl in _elementsByLocalName(node, 'img')) {
+            tryAddImageElement(imgEl);
+          }
+          for (final imgEl in _elementsByLocalName(node, 'image')) {
+            tryAddImageElement(imgEl);
+          }
+        }
         final runs = _collectInlineRuns(node);
         final trimmed = _trimRuns(runs);
         if (trimmed.isNotEmpty) {
@@ -484,7 +553,8 @@ _ExtractedChapterContent _extractBlocksFromHtml(String rawHtml) {
           );
 
       if ((tag == 'div' || tag == 'section' || tag == 'article') &&
-          !hasBlockChild) {
+          !hasBlockChild &&
+          !hasNestedImages) {
         final runs = _collectInlineRuns(node);
         final trimmed = _trimRuns(runs);
         if (trimmed.isNotEmpty) {

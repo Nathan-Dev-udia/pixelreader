@@ -755,7 +755,7 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
                       padding: const EdgeInsets.all(16),
                       child: Text(
                         (book.synopsis != null && book.synopsis!.isNotEmpty)
-                            ? book.synopsis!
+                            ? cleanHtmlSynopsis(book.synopsis!)
                             : 'Nenhuma sinopse salva ainda. Toque em "Buscar metadados" para puxar autor, ano, avaliações e sinopse automaticamente.',
                         style: theme.textTheme.bodyMedium?.copyWith(
                           height: 1.5,

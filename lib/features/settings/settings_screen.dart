@@ -193,25 +193,27 @@ class SettingsScreen extends StatelessWidget {
                         style: TextStyle(fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(height: 10),
-                      SegmentedButton<ThemeMode>(
-                        segments: const <ButtonSegment<ThemeMode>>[
-                          ButtonSegment<ThemeMode>(
-                            value: ThemeMode.system,
-                            label: Text('Sistema'),
-                          ),
-                          ButtonSegment<ThemeMode>(
-                            value: ThemeMode.light,
-                            label: Text('Papel'),
-                          ),
-                          ButtonSegment<ThemeMode>(
-                            value: ThemeMode.dark,
-                            label: Text('Escuro'),
-                          ),
-                        ],
-                        selected: <ThemeMode>{settingsController.appThemeMode},
-                        onSelectionChanged: (selection) {
-                          settingsController.setAppThemeMode(selection.first);
-                        },
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: AppThemeStyle.values.map((style) {
+                          final selected =
+                              settingsController.appThemeStyle == style;
+                          final icon = switch (style) {
+                            AppThemeStyle.system => Icons.brightness_auto_outlined,
+                            AppThemeStyle.day => Icons.light_mode_outlined,
+                            AppThemeStyle.paper => Icons.menu_book_outlined,
+                            AppThemeStyle.dark => Icons.dark_mode_outlined,
+                          };
+                          return ChoiceChip(
+                            selected: selected,
+                            avatar: Icon(icon, size: 17),
+                            label: Text(style.label),
+                            onSelected: (_) {
+                              settingsController.setAppThemeStyle(style);
+                            },
+                          );
+                        }).toList(growable: false),
                       ),
                     ],
                   ),

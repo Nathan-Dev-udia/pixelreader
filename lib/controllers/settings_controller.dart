@@ -9,7 +9,7 @@ class SettingsController extends ChangeNotifier {
   SettingsController(this._service)
       : _watchedFolders = _service.getWatchedFolders(),
         _scanAllStorage = _service.getScanAllStorage(),
-        _appThemeMode = _service.getAppThemeMode(),
+        _appThemeStyle = _service.getAppThemeStyle(),
         _readingTheme = _service.getReadingTheme(),
         _libraryViewMode = _service.getLibraryViewMode(),
         _shelvesGridView = _service.getShelvesGridView(),
@@ -23,7 +23,7 @@ class SettingsController extends ChangeNotifier {
 
   List<String> _watchedFolders;
   bool _scanAllStorage;
-  ThemeMode _appThemeMode;
+  AppThemeStyle _appThemeStyle;
   ReadingTheme _readingTheme;
   LibraryViewMode _libraryViewMode;
   bool _shelvesGridView;
@@ -35,7 +35,12 @@ class SettingsController extends ChangeNotifier {
 
   List<String> get watchedFolders => List<String>.unmodifiable(_watchedFolders);
   bool get scanAllStorage => _scanAllStorage;
-  ThemeMode get appThemeMode => _appThemeMode;
+  AppThemeStyle get appThemeStyle => _appThemeStyle;
+  ThemeMode get appThemeMode => switch (_appThemeStyle) {
+        AppThemeStyle.day || AppThemeStyle.paper => ThemeMode.light,
+        AppThemeStyle.dark => ThemeMode.dark,
+        AppThemeStyle.system => ThemeMode.system,
+      };
   ReadingTheme get readingTheme => _readingTheme;
   LibraryViewMode get libraryViewMode => _libraryViewMode;
   bool get shelvesGridView => _shelvesGridView;
@@ -84,11 +89,20 @@ class SettingsController extends ChangeNotifier {
     ]);
   }
 
-  Future<void> setAppThemeMode(ThemeMode mode) async {
-    if (_appThemeMode == mode) return;
-    _appThemeMode = mode;
-    await _service.setAppThemeMode(mode);
+  Future<void> setAppThemeStyle(AppThemeStyle style) async {
+    if (_appThemeStyle == style) return;
+    _appThemeStyle = style;
+    await _service.setAppThemeStyle(style);
     notifyListeners();
+  }
+
+  Future<void> setAppThemeMode(ThemeMode mode) {
+    final style = switch (mode) {
+      ThemeMode.light => AppThemeStyle.paper,
+      ThemeMode.dark => AppThemeStyle.dark,
+      ThemeMode.system => AppThemeStyle.system,
+    };
+    return setAppThemeStyle(style);
   }
 
   Future<void> setReadingTheme(ReadingTheme theme) async {
