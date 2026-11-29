@@ -7,14 +7,19 @@ import 'package:pdfrx/pdfrx.dart';
 
 import '../../controllers/library_controller.dart';
 import '../../controllers/settings_controller.dart';
+import '../../core/database/app_database.dart';
 import '../../core/services/cover_service.dart';
 import '../../core/services/tts_service.dart';
 import '../../core/services/tts_text_chunker.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/book.dart';
 import '../../models/reader_typography.dart';
+import '../../models/reading_annotation.dart';
 import 'jump_history.dart';
 import 'pdf_reflow_formatter.dart';
+import 'widgets/dictionary_sheet.dart';
+import 'widgets/quote_editor_sheet.dart';
+import 'widgets/reader_annotations_sheet.dart';
 import 'widgets/reader_appearance_sheet.dart';
 import 'widgets/reader_orientation_sheet.dart';
 import 'widgets/reader_outline_sheet.dart';
@@ -23,6 +28,8 @@ import 'widgets/reader_thumbnails_sheet.dart';
 import 'widgets/reader_tts_bar.dart';
 
 enum _ReaderMenuAction {
+  annotations,
+  dictionary,
   orientation,
   favorite,
 }
@@ -77,6 +84,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
   Timer? _saveDebounce;
   bool _preparingTts = false;
   int _ttsLoadSession = 0;
+  List<BookBookmark> _bookmarks = const <BookBookmark>[];
+  List<BookQuote> _quotes = const <BookQuote>[];
 
   @override
   void initState() {
@@ -87,6 +96,184 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _isFavorite = widget.book.isFavorite;
     TtsService.instance.ensureListening();
     TtsService.instance.addListener(_onTtsChanged);
+    _loadAnnotations();
+  }
+
+  Future<void> _loadAnnotations() async {
+    try {
+      final results = await Future.wait<dynamic>(<Future<dynamic>>[
+        AppDatabase.instance.getBookmarksForBook(
+          widget.book.path,
+          fingerprint: widget.book.fingerprint,
+        ),
+        AppDatabase.instance.getQuotesForBook(
+          widget.book.path,
+          fingerprint: widget.book.fingerprint,
+        ),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _bookmarks = results[0] as List<BookBookmark>;
+        _quotes = results[1] as List<BookQuote>;
+      });
+    } catch (_) {
+    }
+  }
+
+  bool get _isCurrentPageBookmarked =>
+      _bookmarks.any((b) => b.pageNumber == _currentPage);
+
+  Future<List<BookBookmark>> _toggleCurrentBookmark() async {
+    try {
+      BookBookmark? match;
+      for (final b in _bookmarks) {
+        if (b.pageNumber == _currentPage) {
+          match = b;
+          break;
+        }
+      }
+      if (match != null && match.id != null) {
+        await AppDatabase.instance.deleteBookmark(match.id!);
+      } else {
+        await AppDatabase.instance.insertBookmark(
+          BookBookmark(
+            bookPath: widget.book.path,
+            bookFingerprint: widget.book.fingerprint,
+            pageNumber: _currentPage,
+            label: 'Página $_currentPage',
+            createdAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+      }
+      final refreshed = await AppDatabase.instance.getBookmarksForBook(
+        widget.book.path,
+        fingerprint: widget.book.fingerprint,
+      );
+      if (mounted) {
+        setState(() {
+          _bookmarks = refreshed;
+        });
+      }
+      return refreshed;
+    } catch (_) {
+      return _bookmarks;
+    }
+  }
+
+  Future<void> _highlightSelectedText(String rawText) async {
+    final text = rawText.trim();
+    if (text.isEmpty) return;
+    final editorResult = await QuoteEditorSheet.show(
+      context,
+      quoteText: text,
+    );
+    if (editorResult == null || !mounted) return;
+
+    try {
+      await AppDatabase.instance.insertQuote(
+        BookQuote(
+          bookPath: widget.book.path,
+          bookFingerprint: widget.book.fingerprint,
+          pageNumber: _currentPage,
+          quoteText: editorResult.quoteText,
+          note: editorResult.note,
+          color: editorResult.color,
+          createdAt: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+      final refreshed = await AppDatabase.instance.getQuotesForBook(
+        widget.book.path,
+        fingerprint: widget.book.fingerprint,
+      );
+      if (mounted) {
+        setState(() {
+          _quotes = refreshed;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Citação salva!')),
+        );
+      }
+    } catch (_) {
+    }
+  }
+
+  Future<void> _openAnnotationsSheet() async {
+    await ReaderAnnotationsSheet.show(
+      context,
+      bookTitle: widget.book.title,
+      unitLabel: 'Página',
+      currentPage: _currentPage,
+      isCurrentPageBookmarked: _isCurrentPageBookmarked,
+      bookmarks: _bookmarks,
+      quotes: _quotes,
+      onToggleCurrentBookmark: _toggleCurrentBookmark,
+      onJumpToPage: (page) => _jumpToPage(page),
+      onDeleteBookmark: (bookmark) async {
+        if (bookmark.id != null) {
+          await AppDatabase.instance.deleteBookmark(bookmark.id!);
+        }
+        final refreshed = await AppDatabase.instance.getBookmarksForBook(
+          widget.book.path,
+          fingerprint: widget.book.fingerprint,
+        );
+        if (mounted) {
+          setState(() => _bookmarks = refreshed);
+        }
+        return refreshed;
+      },
+      onAddManualQuote: (editorResult) async {
+        await AppDatabase.instance.insertQuote(
+          BookQuote(
+            bookPath: widget.book.path,
+            bookFingerprint: widget.book.fingerprint,
+            pageNumber: _currentPage,
+            quoteText: editorResult.quoteText,
+            note: editorResult.note,
+            color: editorResult.color,
+            createdAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+        final refreshed = await AppDatabase.instance.getQuotesForBook(
+          widget.book.path,
+          fingerprint: widget.book.fingerprint,
+        );
+        if (mounted) {
+          setState(() => _quotes = refreshed);
+        }
+        return refreshed;
+      },
+      onUpdateQuote: (quote, editorResult) async {
+        if (quote.id != null) {
+          await AppDatabase.instance.updateQuote(
+            id: quote.id!,
+            note: editorResult.note,
+            color: editorResult.color,
+          );
+        }
+        final refreshed = await AppDatabase.instance.getQuotesForBook(
+          widget.book.path,
+          fingerprint: widget.book.fingerprint,
+        );
+        if (mounted) {
+          setState(() => _quotes = refreshed);
+        }
+        return refreshed;
+      },
+      onDeleteQuote: (quote) async {
+        if (quote.id != null) {
+          await AppDatabase.instance.deleteQuote(quote.id!);
+        }
+        final refreshed = await AppDatabase.instance.getQuotesForBook(
+          widget.book.path,
+          fingerprint: widget.book.fingerprint,
+        );
+        if (mounted) {
+          setState(() => _quotes = refreshed);
+        }
+        return refreshed;
+      },
+      onOpenDictionary: () => DictionarySheet.show(context, initialWord: ''),
+    );
   }
 
   @override
@@ -744,6 +931,12 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     loadingPages: _loadingReflowPages,
                     readingTheme: readingTheme,
                     typography: widget.settingsController.typography,
+                    quotes: _quotes,
+                    onHighlightQuote: _highlightSelectedText,
+                    onDefineWord: (selected) => DictionarySheet.show(
+                      context,
+                      initialWord: selected,
+                    ),
                     onTap: _toggleControls,
                     onPageChanged: _onReflowPageChanged,
                     onJumpToPage: (page) => _jumpToPage(page),
@@ -782,11 +975,18 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     isReady: _isReady,
                     reflowMode: _reflowMode,
                     isFavorite: _isFavorite,
+                    isBookmarked: _isCurrentPageBookmarked,
                     orientation: _orientation,
                     readingTheme: readingTheme,
                     isTtsActive: isTtsActive,
                     preparingTts: _preparingTts,
                     onBack: () => Navigator.of(context).pop(),
+                    onToggleBookmark: () {
+                      _toggleCurrentBookmark();
+                    },
+                    onOpenAnnotations: _openAnnotationsSheet,
+                    onOpenDictionary: () =>
+                        DictionarySheet.show(context, initialWord: ''),
                     onToggleTts: _handleListenPressed,
                     onToggleReflow: _toggleReflowMode,
                     onOpenAppearance: () => ReaderAppearanceSheet.show(
@@ -910,11 +1110,15 @@ class _ReaderTopBar extends StatelessWidget {
     required this.isReady,
     required this.reflowMode,
     required this.isFavorite,
+    required this.isBookmarked,
     required this.orientation,
     required this.readingTheme,
     required this.isTtsActive,
     required this.preparingTts,
     required this.onBack,
+    required this.onToggleBookmark,
+    required this.onOpenAnnotations,
+    required this.onOpenDictionary,
     required this.onToggleTts,
     required this.onToggleReflow,
     required this.onOpenAppearance,
@@ -929,11 +1133,15 @@ class _ReaderTopBar extends StatelessWidget {
   final bool isReady;
   final bool reflowMode;
   final bool isFavorite;
+  final bool isBookmarked;
   final ReaderOrientation orientation;
   final ReadingTheme readingTheme;
   final bool isTtsActive;
   final bool preparingTts;
   final VoidCallback onBack;
+  final VoidCallback onToggleBookmark;
+  final VoidCallback onOpenAnnotations;
+  final VoidCallback onOpenDictionary;
   final VoidCallback onToggleTts;
   final VoidCallback onToggleReflow;
   final VoidCallback onOpenAppearance;
@@ -971,6 +1179,21 @@ class _ReaderTopBar extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                     color: fg,
                   ),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: isBookmarked
+                    ? 'Remover marcador desta página'
+                    : 'Marcar página',
+                onPressed: isReady ? onToggleBookmark : null,
+                icon: Icon(
+                  isBookmarked
+                      ? Icons.bookmark_rounded
+                      : Icons.bookmark_border_rounded,
+                  color: isBookmarked
+                      ? Theme.of(context).colorScheme.primary
+                      : fg,
                 ),
               ),
               IconButton(
@@ -1021,16 +1244,19 @@ class _ReaderTopBar extends StatelessWidget {
                   ),
                 ),
               IconButton(
+                visualDensity: VisualDensity.compact,
                 tooltip: 'Buscar no livro',
                 onPressed: isReady ? onOpenSearch : null,
                 icon: Icon(Icons.search_rounded, color: fg),
               ),
               IconButton(
+                visualDensity: VisualDensity.compact,
                 tooltip: 'Sumário',
                 onPressed: isReady ? onOpenOutline : null,
                 icon: Icon(Icons.toc_rounded, color: fg),
               ),
               IconButton(
+                visualDensity: VisualDensity.compact,
                 tooltip: 'Miniaturas de páginas',
                 onPressed: isReady ? onOpenThumbnails : null,
                 icon: Icon(Icons.grid_view_rounded, color: fg),
@@ -1040,6 +1266,10 @@ class _ReaderTopBar extends StatelessWidget {
                 icon: Icon(Icons.more_vert_rounded, color: fg),
                 onSelected: (action) {
                   switch (action) {
+                    case _ReaderMenuAction.annotations:
+                      onOpenAnnotations();
+                    case _ReaderMenuAction.dictionary:
+                      onOpenDictionary();
                     case _ReaderMenuAction.orientation:
                       onSelectOrientation();
                     case _ReaderMenuAction.favorite:
@@ -1047,6 +1277,26 @@ class _ReaderTopBar extends StatelessWidget {
                   }
                 },
                 itemBuilder: (context) => <PopupMenuEntry<_ReaderMenuAction>>[
+                  const PopupMenuItem<_ReaderMenuAction>(
+                    value: _ReaderMenuAction.annotations,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(Icons.bookmarks_outlined, size: 20),
+                        SizedBox(width: 10),
+                        Text('Marcadores e citações'),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem<_ReaderMenuAction>(
+                    value: _ReaderMenuAction.dictionary,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(Icons.menu_book_outlined, size: 20),
+                        SizedBox(width: 10),
+                        Text('Dicionário'),
+                      ],
+                    ),
+                  ),
                   PopupMenuItem<_ReaderMenuAction>(
                     value: _ReaderMenuAction.orientation,
                     child: Row(
@@ -1063,8 +1313,8 @@ class _ReaderTopBar extends StatelessWidget {
                       children: <Widget>[
                         Icon(
                           isFavorite
-                              ? Icons.bookmark_rounded
-                              : Icons.bookmark_border_rounded,
+                              ? Icons.star_rounded
+                              : Icons.star_border_rounded,
                           size: 20,
                         ),
                         const SizedBox(width: 10),
@@ -1231,6 +1481,9 @@ class _PdfReflowBody extends StatelessWidget {
     required this.loadingPages,
     required this.readingTheme,
     required this.typography,
+    required this.quotes,
+    required this.onHighlightQuote,
+    required this.onDefineWord,
     required this.onTap,
     required this.onPageChanged,
     required this.onJumpToPage,
@@ -1243,6 +1496,9 @@ class _PdfReflowBody extends StatelessWidget {
   final Set<int> loadingPages;
   final ReadingTheme readingTheme;
   final ReaderTypographySettings typography;
+  final List<BookQuote> quotes;
+  final ValueChanged<String> onHighlightQuote;
+  final ValueChanged<String> onDefineWord;
   final VoidCallback onTap;
   final ValueChanged<int> onPageChanged;
   final ValueChanged<int> onJumpToPage;
@@ -1324,9 +1580,10 @@ class _PdfReflowBody extends StatelessWidget {
           );
         }
 
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
+        return ReaderSelectableRegion(
+          onHighlightQuote: onHighlightQuote,
+          onDefineWord: onDefineWord,
+          onShortTapUp: (_) => onTap(),
           child: Container(
             color: bg,
             child: SingleChildScrollView(
@@ -1347,10 +1604,17 @@ class _PdfReflowBody extends StatelessWidget {
                           padding: EdgeInsets.only(
                             bottom: typography.paragraphSpacing,
                           ),
-                          child: Text(
-                            paragraph,
+                          child: Text.rich(
+                            TextSpan(
+                              children: buildHighlightedTextSpans(
+                                text: paragraph,
+                                quotes: quotes
+                                    .where((q) => q.pageNumber == pageNumber)
+                                    .toList(growable: false),
+                                style: textStyle,
+                              ),
+                            ),
                             textAlign: textAlign,
-                            style: textStyle,
                           ),
                         ),
                       ),

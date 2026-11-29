@@ -14,6 +14,7 @@ import 'package:pixelreader/controllers/library_controller.dart';
 import 'package:pixelreader/controllers/settings_controller.dart';
 import 'package:pixelreader/core/services/app_update_service.dart';
 import 'package:pixelreader/core/services/book_metadata_service.dart';
+import 'package:pixelreader/core/services/dictionary_service.dart';
 import 'package:pixelreader/core/services/edge_tts_client.dart';
 import 'package:pixelreader/core/services/epub_parser.dart';
 import 'package:pixelreader/core/services/file_fingerprint.dart';
@@ -29,11 +30,13 @@ import 'package:pixelreader/features/reader/epub_reader_screen.dart';
 import 'package:pixelreader/features/reader/jump_history.dart';
 import 'package:pixelreader/features/reader/pdf_reflow_formatter.dart';
 import 'package:pixelreader/features/reader/reader_screen.dart';
+import 'package:pixelreader/features/reader/widgets/reader_annotations_sheet.dart';
 import 'package:pixelreader/features/reader/widgets/reader_orientation_sheet.dart';
 import 'package:pixelreader/features/update/app_update_dialog.dart';
 import 'package:pixelreader/models/book.dart';
 import 'package:pixelreader/models/drive_item.dart';
 import 'package:pixelreader/models/reader_typography.dart';
+import 'package:pixelreader/models/reading_annotation.dart';
 import 'package:pixelreader/models/shelf.dart';
 import 'package:pixelreader/models/wishlist_item.dart';
 
@@ -1677,6 +1680,151 @@ void main() {
       expect(controller.watchedFolders, isEmpty);
       expect(controller.scanAllStorage, isFalse);
       expect(controller.hasSourcesConfigured, isFalse);
+    });
+  });
+
+  group('Bookmarks, Quotes & Dictionary', () {
+    test('BookBookmark and BookQuote serialize and resolve HighlightColor cleanly', () {
+      expect(HighlightColor.fromKey('green'), HighlightColor.green);
+      expect(HighlightColor.fromKey('unknown'), HighlightColor.yellow);
+
+      const bookmark = BookBookmark(
+        id: 4,
+        bookPath: '/books/duna.epub',
+        bookFingerprint: '99_abc',
+        pageNumber: 3,
+        chapterProgress: 0.45,
+        label: 'Capítulo 3',
+        createdAt: 1700000100,
+      );
+      final restoredBookmark = BookBookmark.fromMap(bookmark.toMap());
+      expect(restoredBookmark.id, 4);
+      expect(restoredBookmark.bookFingerprint, '99_abc');
+      expect(restoredBookmark.pageNumber, 3);
+      expect(restoredBookmark.chapterProgress, closeTo(0.45, 0.001));
+      expect(restoredBookmark.label, 'Capítulo 3');
+
+      const quote = BookQuote(
+        id: 9,
+        bookPath: '/books/duna.epub',
+        bookFingerprint: '99_abc',
+        pageNumber: 5,
+        quoteText: 'O medo é o assassino da mente.',
+        note: 'Frase clássica',
+        color: HighlightColor.blue,
+        createdAt: 1700000200,
+      );
+      final restoredQuote = BookQuote.fromMap(quote.toMap());
+      expect(restoredQuote.id, 9);
+      expect(restoredQuote.quoteText, 'O medo é o assassino da mente.');
+      expect(restoredQuote.note, 'Frase clássica');
+      expect(restoredQuote.color, HighlightColor.blue);
+    });
+
+    test('DictionaryService normalizes words, strips HTML and parses Wiktionary/FreeDictionary', () async {
+      expect(
+        DictionaryService.normalizeLookupWord('  "efêmero," '),
+        'efêmero',
+      );
+      expect(
+        DictionaryService.stripHtml('Que dura <i>pouco</i> &amp; rápido.'),
+        'Que dura pouco & rápido.',
+      );
+
+      final client = MockClient((request) async {
+        if (request.url.host == 'pt.wiktionary.org') {
+          if (request.url.path.endsWith('/ef%C3%AAmero')) {
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'pt': <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'partOfSpeech': 'Adjetivo',
+                    'language': 'Português',
+                    'definitions': <Map<String, dynamic>>[
+                      <String, dynamic>{
+                        'definition': 'Que tem <b>curta</b> duração.',
+                        'examples': <String>['Uma fama <i>efêmera</i>.'],
+                      },
+                    ],
+                  },
+                ],
+              }),
+              200,
+              headers: const <String, String>{
+                'content-type': 'application/json; charset=utf-8',
+              },
+            );
+          }
+          return http.Response('', 404);
+        }
+
+        if (request.url.host == 'api.dictionaryapi.dev') {
+          return http.Response(
+            jsonEncode(<Map<String, dynamic>>[
+              <String, dynamic>{
+                'word': 'serendipity',
+                'phonetic': '/ˌsɛɹ.ənˈdɪp.ɪ.ti/',
+                'meanings': <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'partOfSpeech': 'noun',
+                    'definitions': <Map<String, dynamic>>[
+                      <String, dynamic>{
+                        'definition': 'Finding good things unexpectedly.',
+                        'example': 'Meeting her was pure serendipity.',
+                      },
+                    ],
+                  },
+                ],
+              },
+            ]),
+            200,
+            headers: const <String, String>{
+              'content-type': 'application/json; charset=utf-8',
+            },
+          );
+        }
+
+        return http.Response('', 404);
+      });
+
+      final service = DictionaryService(client: client);
+      final ptEntry = await service.lookup('efêmero!');
+      expect(ptEntry, isNotNull);
+      expect(ptEntry!.languageLabel, 'Português');
+      expect(ptEntry.meanings.first.partOfSpeech, 'Adjetivo');
+      expect(ptEntry.meanings.first.definitions.first, 'Que tem curta duração.');
+      expect(ptEntry.meanings.first.example, 'Uma fama efêmera.');
+
+      final enEntry = await service.lookup('Serendipity');
+      expect(enEntry, isNotNull);
+      expect(enEntry!.languageLabel, 'Inglês');
+      expect(enEntry.phonetic, '/ˌsɛɹ.ənˈdɪp.ɪ.ti/');
+      expect(
+        enEntry.meanings.first.definitions.first,
+        'Finding good things unexpectedly.',
+      );
+    });
+
+    test('buildHighlightedTextSpans highlights saved quotes accurately', () {
+      final spans = buildHighlightedTextSpans(
+        text: 'Antes do destaque e depois.',
+        quotes: const <BookQuote>[
+          BookQuote(
+            bookPath: '/a.epub',
+            pageNumber: 1,
+            quoteText: 'do destaque',
+            color: HighlightColor.pink,
+            createdAt: 1,
+          ),
+        ],
+      );
+
+      expect(spans.length, 3);
+      expect((spans[0] as TextSpan).text, 'Antes ');
+      expect((spans[0] as TextSpan).style?.backgroundColor, isNull);
+      expect((spans[1] as TextSpan).text, 'do destaque');
+      expect((spans[1] as TextSpan).style?.backgroundColor, isNotNull);
+      expect((spans[2] as TextSpan).text, ' e depois.');
     });
   });
 }

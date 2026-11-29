@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 
 import '../../controllers/library_controller.dart';
 import '../../controllers/settings_controller.dart';
+import '../../core/database/app_database.dart';
 import '../../core/services/cover_service.dart';
 import '../../core/services/epub_parser.dart';
 import '../../core/services/tts_service.dart';
@@ -13,13 +14,19 @@ import '../../core/services/tts_text_chunker.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/book.dart';
 import '../../models/reader_typography.dart';
+import '../../models/reading_annotation.dart';
 import 'epub_paginator.dart';
 import 'jump_history.dart';
+import 'widgets/dictionary_sheet.dart';
+import 'widgets/quote_editor_sheet.dart';
+import 'widgets/reader_annotations_sheet.dart';
 import 'widgets/reader_appearance_sheet.dart';
 import 'widgets/reader_orientation_sheet.dart';
 import 'widgets/reader_tts_bar.dart';
 
 enum _EpubMenuAction {
+  annotations,
+  dictionary,
   orientation,
   favorite,
 }
@@ -76,6 +83,8 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
   bool _showSearchBar = false;
   ReaderOrientation _orientation = ReaderOrientation.auto;
   List<_EpubSearchMatch> _searchMatches = const <_EpubSearchMatch>[];
+  List<BookBookmark> _bookmarks = const <BookBookmark>[];
+  List<BookQuote> _quotes = const <BookQuote>[];
   Timer? _saveDebounce;
 
   // Cache de paginação do capítulo atual
@@ -110,6 +119,194 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
     }
     TtsService.instance.ensureListening();
     TtsService.instance.addListener(_onTtsChanged);
+    _loadAnnotations();
+  }
+
+  Future<void> _loadAnnotations() async {
+    try {
+      final results = await Future.wait<dynamic>(<Future<dynamic>>[
+        AppDatabase.instance.getBookmarksForBook(
+          widget.book.path,
+          fingerprint: widget.book.fingerprint,
+        ),
+        AppDatabase.instance.getQuotesForBook(
+          widget.book.path,
+          fingerprint: widget.book.fingerprint,
+        ),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _bookmarks = results[0] as List<BookBookmark>;
+        _quotes = results[1] as List<BookQuote>;
+      });
+    } catch (_) {
+    }
+  }
+
+  bool get _isCurrentChapterBookmarked =>
+      _bookmarks.any((b) => b.pageNumber == _currentChapter);
+
+  Future<List<BookBookmark>> _toggleCurrentBookmark() async {
+    try {
+      BookBookmark? match;
+      for (final b in _bookmarks) {
+        if (b.pageNumber == _currentChapter) {
+          match = b;
+          break;
+        }
+      }
+      if (match != null && match.id != null) {
+        await AppDatabase.instance.deleteBookmark(match.id!);
+      } else {
+        final chapterTitle = (_bookData != null &&
+                _currentChapter >= 1 &&
+                _currentChapter <= _bookData!.chapters.length)
+            ? _bookData!.chapters[_currentChapter - 1].title
+            : 'Capítulo $_currentChapter';
+        await AppDatabase.instance.insertBookmark(
+          BookBookmark(
+            bookPath: widget.book.path,
+            bookFingerprint: widget.book.fingerprint,
+            pageNumber: _currentChapter,
+            chapterProgress: _currentChapterProgress,
+            label: chapterTitle.trim().isNotEmpty
+                ? chapterTitle.trim()
+                : 'Capítulo $_currentChapter',
+            createdAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+      }
+      final refreshed = await AppDatabase.instance.getBookmarksForBook(
+        widget.book.path,
+        fingerprint: widget.book.fingerprint,
+      );
+      if (mounted) {
+        setState(() {
+          _bookmarks = refreshed;
+        });
+      }
+      return refreshed;
+    } catch (_) {
+      return _bookmarks;
+    }
+  }
+
+  Future<void> _highlightSelectedText(String rawText) async {
+    final text = rawText.trim();
+    if (text.isEmpty) return;
+    final editorResult = await QuoteEditorSheet.show(
+      context,
+      quoteText: text,
+    );
+    if (editorResult == null || !mounted) return;
+
+    try {
+      await AppDatabase.instance.insertQuote(
+        BookQuote(
+          bookPath: widget.book.path,
+          bookFingerprint: widget.book.fingerprint,
+          pageNumber: _currentChapter,
+          chapterProgress: _currentChapterProgress,
+          quoteText: editorResult.quoteText,
+          note: editorResult.note,
+          color: editorResult.color,
+          createdAt: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+      final refreshed = await AppDatabase.instance.getQuotesForBook(
+        widget.book.path,
+        fingerprint: widget.book.fingerprint,
+      );
+      if (mounted) {
+        setState(() {
+          _quotes = refreshed;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Citação salva!')),
+        );
+      }
+    } catch (_) {
+    }
+  }
+
+  Future<void> _openAnnotationsSheet() async {
+    await ReaderAnnotationsSheet.show(
+      context,
+      bookTitle: _bookData?.title ?? widget.book.title,
+      unitLabel: 'Capítulo',
+      currentPage: _currentChapter,
+      isCurrentPageBookmarked: _isCurrentChapterBookmarked,
+      bookmarks: _bookmarks,
+      quotes: _quotes,
+      onToggleCurrentBookmark: _toggleCurrentBookmark,
+      onJumpToPage: (chapter) => _goToChapter(chapter, recordHistory: true),
+      onDeleteBookmark: (bookmark) async {
+        if (bookmark.id != null) {
+          await AppDatabase.instance.deleteBookmark(bookmark.id!);
+        }
+        final refreshed = await AppDatabase.instance.getBookmarksForBook(
+          widget.book.path,
+          fingerprint: widget.book.fingerprint,
+        );
+        if (mounted) {
+          setState(() => _bookmarks = refreshed);
+        }
+        return refreshed;
+      },
+      onAddManualQuote: (editorResult) async {
+        await AppDatabase.instance.insertQuote(
+          BookQuote(
+            bookPath: widget.book.path,
+            bookFingerprint: widget.book.fingerprint,
+            pageNumber: _currentChapter,
+            chapterProgress: _currentChapterProgress,
+            quoteText: editorResult.quoteText,
+            note: editorResult.note,
+            color: editorResult.color,
+            createdAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+        final refreshed = await AppDatabase.instance.getQuotesForBook(
+          widget.book.path,
+          fingerprint: widget.book.fingerprint,
+        );
+        if (mounted) {
+          setState(() => _quotes = refreshed);
+        }
+        return refreshed;
+      },
+      onUpdateQuote: (quote, editorResult) async {
+        if (quote.id != null) {
+          await AppDatabase.instance.updateQuote(
+            id: quote.id!,
+            note: editorResult.note,
+            color: editorResult.color,
+          );
+        }
+        final refreshed = await AppDatabase.instance.getQuotesForBook(
+          widget.book.path,
+          fingerprint: widget.book.fingerprint,
+        );
+        if (mounted) {
+          setState(() => _quotes = refreshed);
+        }
+        return refreshed;
+      },
+      onDeleteQuote: (quote) async {
+        if (quote.id != null) {
+          await AppDatabase.instance.deleteQuote(quote.id!);
+        }
+        final refreshed = await AppDatabase.instance.getQuotesForBook(
+          widget.book.path,
+          fingerprint: widget.book.fingerprint,
+        );
+        if (mounted) {
+          setState(() => _quotes = refreshed);
+        }
+        return refreshed;
+      },
+      onOpenDictionary: () => DictionarySheet.show(context, initialWord: ''),
+    );
   }
 
   @override
@@ -731,10 +928,17 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
                     title: _bookData?.title ?? widget.book.title,
                     isReady: _isReady,
                     isFavorite: _isFavorite,
+                    isBookmarked: _isCurrentChapterBookmarked,
                     orientation: _orientation,
                     readingTheme: readingTheme,
                     isTtsActive: isTtsActive,
                     onBack: () => Navigator.of(context).pop(),
+                    onToggleBookmark: () {
+                      _toggleCurrentBookmark();
+                    },
+                    onOpenAnnotations: _openAnnotationsSheet,
+                    onOpenDictionary: () =>
+                        DictionarySheet.show(context, initialWord: ''),
                     onToggleTts: _handleListenPressed,
                     onOpenSearch: () {
                       setState(() {
@@ -926,68 +1130,72 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
 
         return Stack(
           children: <Widget>[
-            PageView.builder(
-              controller: _pageController,
-              itemCount: totalItems,
-              onPageChanged: (viewIndex) {
-                if (_isTransitioningChapter) return;
-                if (hasPrevChapter && viewIndex == 0) {
-                  _goToChapter(_currentChapter - 1, openAtLastPage: true);
-                  return;
-                }
-                if (hasNextChapter && viewIndex == totalItems - 1) {
-                  _goToChapter(_currentChapter + 1);
-                  return;
-                }
-                final pageIndex = viewIndex - (hasPrevChapter ? 1 : 0);
-                if (pageIndex >= 0 &&
-                    pageIndex < pages.length &&
-                    pageIndex != _currentPageInChapter) {
-                  setState(() {
-                    _currentPageInChapter = pageIndex;
-                  });
-                  _scheduleSaveProgress();
+            ReaderSelectableRegion(
+              onHighlightQuote: _highlightSelectedText,
+              onDefineWord: (selected) => DictionarySheet.show(
+                context,
+                initialWord: selected,
+              ),
+              onShortTapUp: (localPosition) {
+                final dx = localPosition.dx;
+                if (dx < constraints.maxWidth * 0.20) {
+                  _goToPreviousPage(hasPrevChapter: hasPrevChapter);
+                } else if (dx > constraints.maxWidth * 0.80) {
+                  _goToNextPage(
+                    hasPrevChapter: hasPrevChapter,
+                    hasNextChapter: hasNextChapter,
+                    pageCount: pages.length,
+                  );
+                } else {
+                  _toggleControls();
                 }
               },
-              itemBuilder: (context, viewIndex) {
-                if ((hasPrevChapter && viewIndex == 0) ||
-                    (hasNextChapter && viewIndex == totalItems - 1)) {
-                  return Container(
-                    color: pageBg,
-                    alignment: Alignment.center,
-                    child: Text(
-                      viewIndex == 0
-                          ? 'Capítulo anterior...'
-                          : 'Próximo capítulo...',
-                      style: TextStyle(
-                        fontFamily: 'serif',
-                        fontSize: 14,
-                        color: pageText.withValues(alpha: 0.55),
+              child: PageView.builder(
+                controller: _pageController,
+                itemCount: totalItems,
+                onPageChanged: (viewIndex) {
+                  if (_isTransitioningChapter) return;
+                  if (hasPrevChapter && viewIndex == 0) {
+                    _goToChapter(_currentChapter - 1, openAtLastPage: true);
+                    return;
+                  }
+                  if (hasNextChapter && viewIndex == totalItems - 1) {
+                    _goToChapter(_currentChapter + 1);
+                    return;
+                  }
+                  final pageIndex = viewIndex - (hasPrevChapter ? 1 : 0);
+                  if (pageIndex >= 0 &&
+                      pageIndex < pages.length &&
+                      pageIndex != _currentPageInChapter) {
+                    setState(() {
+                      _currentPageInChapter = pageIndex;
+                    });
+                    _scheduleSaveProgress();
+                  }
+                },
+                itemBuilder: (context, viewIndex) {
+                  if ((hasPrevChapter && viewIndex == 0) ||
+                      (hasNextChapter && viewIndex == totalItems - 1)) {
+                    return Container(
+                      color: pageBg,
+                      alignment: Alignment.center,
+                      child: Text(
+                        viewIndex == 0
+                            ? 'Capítulo anterior...'
+                            : 'Próximo capítulo...',
+                        style: TextStyle(
+                          fontFamily: 'serif',
+                          fontSize: 14,
+                          color: pageText.withValues(alpha: 0.55),
+                        ),
                       ),
-                    ),
-                  );
-                }
+                    );
+                  }
 
-                final pageIndex = viewIndex - (hasPrevChapter ? 1 : 0);
-                final page = pages[pageIndex];
+                  final pageIndex = viewIndex - (hasPrevChapter ? 1 : 0);
+                  final page = pages[pageIndex];
 
-                return GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTapUp: (details) {
-                    final dx = details.localPosition.dx;
-                    if (dx < constraints.maxWidth * 0.20) {
-                      _goToPreviousPage(hasPrevChapter: hasPrevChapter);
-                    } else if (dx > constraints.maxWidth * 0.80) {
-                      _goToNextPage(
-                        hasPrevChapter: hasPrevChapter,
-                        hasNextChapter: hasNextChapter,
-                        pageCount: pages.length,
-                      );
-                    } else {
-                      _toggleControls();
-                    }
-                  },
-                  child: Container(
+                  return Container(
                     color: pageBg,
                     padding: EdgeInsets.fromLTRB(
                       typography.horizontalPadding,
@@ -1011,14 +1219,17 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
                                 textColor: pageText,
                                 typography: typography,
                                 textAlign: textAlign,
+                                chapterQuotes: _quotes
+                                    .where((q) => q.pageNumber == _currentChapter)
+                                    .toList(growable: false),
                               ),
                           ],
                         ),
                       ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
             if (!_showControls)
               Positioned(
@@ -1060,6 +1271,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
     required Color textColor,
     required ReaderTypographySettings typography,
     required TextAlign textAlign,
+    required List<BookQuote> chapterQuotes,
   }) {
     final baseStyle = typography.toBaseTextStyle(color: textColor);
 
@@ -1085,9 +1297,10 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
     }
 
     final spans = block.runs
-        .map(
-          (run) => TextSpan(
+        .expand(
+          (run) => buildHighlightedTextSpans(
             text: run.text,
+            quotes: chapterQuotes,
             style: TextStyle(
               fontWeight: run.bold ? FontWeight.w700 : null,
               fontStyle: run.italic ? FontStyle.italic : null,
@@ -1137,10 +1350,14 @@ class _EpubTopBar extends StatelessWidget {
     required this.title,
     required this.isReady,
     required this.isFavorite,
+    required this.isBookmarked,
     required this.orientation,
     required this.readingTheme,
     required this.isTtsActive,
     required this.onBack,
+    required this.onToggleBookmark,
+    required this.onOpenAnnotations,
+    required this.onOpenDictionary,
     required this.onToggleTts,
     required this.onOpenSearch,
     required this.onOpenChapters,
@@ -1152,10 +1369,14 @@ class _EpubTopBar extends StatelessWidget {
   final String title;
   final bool isReady;
   final bool isFavorite;
+  final bool isBookmarked;
   final ReaderOrientation orientation;
   final ReadingTheme readingTheme;
   final bool isTtsActive;
   final VoidCallback onBack;
+  final VoidCallback onToggleBookmark;
+  final VoidCallback onOpenAnnotations;
+  final VoidCallback onOpenDictionary;
   final VoidCallback onToggleTts;
   final VoidCallback onOpenSearch;
   final VoidCallback onOpenChapters;
@@ -1195,6 +1416,21 @@ class _EpubTopBar extends StatelessWidget {
               ),
               IconButton(
                 visualDensity: VisualDensity.compact,
+                tooltip: isBookmarked
+                    ? 'Remover marcador deste capítulo'
+                    : 'Marcar capítulo',
+                onPressed: isReady ? onToggleBookmark : null,
+                icon: Icon(
+                  isBookmarked
+                      ? Icons.bookmark_rounded
+                      : Icons.bookmark_border_rounded,
+                  color: isBookmarked
+                      ? Theme.of(context).colorScheme.primary
+                      : fg,
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
                 tooltip: 'Ouvir livro (voz)',
                 onPressed: isReady ? onToggleTts : null,
                 icon: Icon(
@@ -1219,11 +1455,13 @@ class _EpubTopBar extends StatelessWidget {
                 ),
               ),
               IconButton(
+                visualDensity: VisualDensity.compact,
                 tooltip: 'Buscar no livro',
                 onPressed: isReady ? onOpenSearch : null,
                 icon: Icon(Icons.search_rounded, color: fg),
               ),
               IconButton(
+                visualDensity: VisualDensity.compact,
                 tooltip: 'Sumário',
                 onPressed: isReady ? onOpenChapters : null,
                 icon: Icon(Icons.toc_rounded, color: fg),
@@ -1233,6 +1471,10 @@ class _EpubTopBar extends StatelessWidget {
                 icon: Icon(Icons.more_vert_rounded, color: fg),
                 onSelected: (action) {
                   switch (action) {
+                    case _EpubMenuAction.annotations:
+                      onOpenAnnotations();
+                    case _EpubMenuAction.dictionary:
+                      onOpenDictionary();
                     case _EpubMenuAction.orientation:
                       onSelectOrientation();
                     case _EpubMenuAction.favorite:
@@ -1240,6 +1482,26 @@ class _EpubTopBar extends StatelessWidget {
                   }
                 },
                 itemBuilder: (context) => <PopupMenuEntry<_EpubMenuAction>>[
+                  const PopupMenuItem<_EpubMenuAction>(
+                    value: _EpubMenuAction.annotations,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(Icons.bookmarks_outlined, size: 20),
+                        SizedBox(width: 10),
+                        Text('Marcadores e citações'),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem<_EpubMenuAction>(
+                    value: _EpubMenuAction.dictionary,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(Icons.menu_book_outlined, size: 20),
+                        SizedBox(width: 10),
+                        Text('Dicionário'),
+                      ],
+                    ),
+                  ),
                   PopupMenuItem<_EpubMenuAction>(
                     value: _EpubMenuAction.orientation,
                     child: Row(
@@ -1256,8 +1518,8 @@ class _EpubTopBar extends StatelessWidget {
                       children: <Widget>[
                         Icon(
                           isFavorite
-                              ? Icons.bookmark_rounded
-                              : Icons.bookmark_border_rounded,
+                              ? Icons.star_rounded
+                              : Icons.star_border_rounded,
                           size: 20,
                         ),
                         const SizedBox(width: 10),

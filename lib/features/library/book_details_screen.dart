@@ -3,10 +3,14 @@ import 'package:path/path.dart' as p;
 
 import '../../controllers/library_controller.dart';
 import '../../controllers/settings_controller.dart';
+import '../../core/database/app_database.dart';
 import '../../core/services/book_metadata_service.dart';
 import '../../models/book.dart';
+import '../../models/reading_annotation.dart';
 import '../reader/epub_reader_screen.dart';
 import '../reader/reader_screen.dart';
+import '../reader/widgets/dictionary_sheet.dart';
+import '../reader/widgets/reader_annotations_sheet.dart';
 import '../shelves/shelves_screen.dart';
 import 'widgets/book_cover.dart';
 
@@ -102,11 +106,37 @@ class BookDetailsScreen extends StatefulWidget {
 class _BookDetailsScreenState extends State<BookDetailsScreen> {
   late final BookMetadataService _metadataService;
   bool _isBusy = false;
+  List<BookBookmark> _bookmarks = const <BookBookmark>[];
+  List<BookQuote> _quotes = const <BookQuote>[];
 
   @override
   void initState() {
     super.initState();
     _metadataService = widget._metadataService ?? BookMetadataService();
+    _loadAnnotations();
+  }
+
+  Future<void> _loadAnnotations() async {
+    final current = _currentBook;
+    if (current == null) return;
+    try {
+      final results = await Future.wait<dynamic>(<Future<dynamic>>[
+        AppDatabase.instance.getBookmarksForBook(
+          current.path,
+          fingerprint: current.fingerprint,
+        ),
+        AppDatabase.instance.getQuotesForBook(
+          current.path,
+          fingerprint: current.fingerprint,
+        ),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _bookmarks = results[0] as List<BookBookmark>;
+        _quotes = results[1] as List<BookQuote>;
+      });
+    } catch (_) {
+    }
   }
 
   Book? get _currentBook =>
@@ -128,6 +158,89 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
                 libraryController: widget.libraryController,
               ),
       ),
+    );
+    await _loadAnnotations();
+  }
+
+  Future<void> _openAnnotations(Book book) async {
+    final unit = book.format == BookFormat.epub ? 'Capítulo' : 'Página';
+    await ReaderAnnotationsSheet.show(
+      context,
+      bookTitle: book.title,
+      unitLabel: unit,
+      currentPage: book.currentPage,
+      isCurrentPageBookmarked:
+          _bookmarks.any((b) => b.pageNumber == book.currentPage),
+      bookmarks: _bookmarks,
+      quotes: _quotes,
+      onToggleCurrentBookmark: () async {
+        BookBookmark? match;
+        for (final b in _bookmarks) {
+          if (b.pageNumber == book.currentPage) {
+            match = b;
+            break;
+          }
+        }
+        if (match != null && match.id != null) {
+          await AppDatabase.instance.deleteBookmark(match.id!);
+        } else {
+          await AppDatabase.instance.insertBookmark(
+            BookBookmark(
+              bookPath: book.path,
+              bookFingerprint: book.fingerprint,
+              pageNumber: book.currentPage,
+              label: '$unit ${book.currentPage}',
+              createdAt: DateTime.now().millisecondsSinceEpoch,
+            ),
+          );
+        }
+        await _loadAnnotations();
+        return _bookmarks;
+      },
+      onJumpToPage: (targetPage) {
+        _openReader(book.copyWith(currentPage: targetPage));
+      },
+      onDeleteBookmark: (bookmark) async {
+        if (bookmark.id != null) {
+          await AppDatabase.instance.deleteBookmark(bookmark.id!);
+        }
+        await _loadAnnotations();
+        return _bookmarks;
+      },
+      onAddManualQuote: (editorResult) async {
+        await AppDatabase.instance.insertQuote(
+          BookQuote(
+            bookPath: book.path,
+            bookFingerprint: book.fingerprint,
+            pageNumber: book.currentPage,
+            quoteText: editorResult.quoteText,
+            note: editorResult.note,
+            color: editorResult.color,
+            createdAt: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+        await _loadAnnotations();
+        return _quotes;
+      },
+      onUpdateQuote: (quote, editorResult) async {
+        if (quote.id != null) {
+          await AppDatabase.instance.updateQuote(
+            id: quote.id!,
+            note: editorResult.note,
+            color: editorResult.color,
+          );
+        }
+        await _loadAnnotations();
+        return _quotes;
+      },
+      onDeleteQuote: (quote) async {
+        if (quote.id != null) {
+          await AppDatabase.instance.deleteQuote(quote.id!);
+        }
+        await _loadAnnotations();
+        return _quotes;
+      },
+      onOpenDictionary: () => DictionarySheet.show(context, initialWord: ''),
     );
   }
 
@@ -610,6 +723,24 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
                       ),
                     ],
                   ),
+                  if (_bookmarks.isNotEmpty || _quotes.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 16),
+                    Card(
+                      child: ListTile(
+                        leading: Icon(
+                          Icons.bookmarks_outlined,
+                          color: colorScheme.primary,
+                        ),
+                        title: const Text('Marcadores e citações'),
+                        subtitle: Text(
+                          '${_bookmarks.length} ${_bookmarks.length == 1 ? 'marcador' : 'marcadores'} • '
+                          '${_quotes.length} ${_quotes.length == 1 ? 'citação' : 'citações'}',
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => _openAnnotations(book),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 20),
                   Text(
                     'Sinopse',

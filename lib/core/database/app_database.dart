@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../../models/book.dart';
+import '../../models/reading_annotation.dart';
 import '../../models/shelf.dart';
 import '../../models/wishlist_item.dart';
 import '../services/storage_scanner.dart';
@@ -15,9 +16,11 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const _dbName = 'pixelreader.db';
-  static const _dbVersion = 7;
+  static const _dbVersion = 8;
   static const _booksTable = 'books';
   static const _bookHistoryTable = 'book_history';
+  static const _bookmarksTable = 'book_bookmarks';
+  static const _quotesTable = 'book_quotes';
   static const _shelvesTable = 'shelves';
   static const _shelfBooksTable = 'shelf_books';
   static const _wishlistTable = 'wishlist_items';
@@ -126,6 +129,30 @@ class AppDatabase {
             item_id INTEGER NOT NULL,
             added_at INTEGER NOT NULL,
             PRIMARY KEY (folder_id, item_id)
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE $_bookmarksTable (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            book_path TEXT NOT NULL,
+            book_fingerprint TEXT,
+            page_number INTEGER NOT NULL,
+            chapter_progress REAL NOT NULL DEFAULT 0.0,
+            label TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE $_quotesTable (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            book_path TEXT NOT NULL,
+            book_fingerprint TEXT,
+            page_number INTEGER NOT NULL,
+            chapter_progress REAL NOT NULL DEFAULT 0.0,
+            quote_text TEXT NOT NULL,
+            note TEXT,
+            color TEXT NOT NULL DEFAULT 'yellow',
+            created_at INTEGER NOT NULL
           )
         ''');
         await db.execute(
@@ -242,6 +269,32 @@ class AppDatabase {
               is_hidden INTEGER NOT NULL DEFAULT 0,
               shelf_ids_json TEXT,
               updated_at INTEGER NOT NULL
+            )
+          ''');
+        }
+        if (oldVersion < 8) {
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS $_bookmarksTable (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              book_path TEXT NOT NULL,
+              book_fingerprint TEXT,
+              page_number INTEGER NOT NULL,
+              chapter_progress REAL NOT NULL DEFAULT 0.0,
+              label TEXT NOT NULL,
+              created_at INTEGER NOT NULL
+            )
+          ''');
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS $_quotesTable (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              book_path TEXT NOT NULL,
+              book_fingerprint TEXT,
+              page_number INTEGER NOT NULL,
+              chapter_progress REAL NOT NULL DEFAULT 0.0,
+              quote_text TEXT NOT NULL,
+              note TEXT,
+              color TEXT NOT NULL DEFAULT 'yellow',
+              created_at INTEGER NOT NULL
             )
           ''');
         }
@@ -497,6 +550,20 @@ class AppDatabase {
               } catch (_) {
               }
             }
+            if (file.fingerprint != null) {
+              batch.update(
+                _bookmarksTable,
+                <String, Object?>{'book_path': file.path},
+                where: 'book_fingerprint = ?',
+                whereArgs: <Object?>[file.fingerprint!],
+              );
+              batch.update(
+                _quotesTable,
+                <String, Object?>{'book_path': file.path},
+                where: 'book_fingerprint = ?',
+                whereArgs: <Object?>[file.fingerprint!],
+              );
+            }
           } else {
             batch.insert(
               _booksTable,
@@ -646,6 +713,27 @@ class AppDatabase {
           where: 'fingerprint = ?',
           whereArgs: <Object?>[fp],
         );
+        await txn.delete(
+          _bookmarksTable,
+          where: 'book_path = ? OR book_fingerprint = ?',
+          whereArgs: <Object?>[path, fp],
+        );
+        await txn.delete(
+          _quotesTable,
+          where: 'book_path = ? OR book_fingerprint = ?',
+          whereArgs: <Object?>[path, fp],
+        );
+      } else {
+        await txn.delete(
+          _bookmarksTable,
+          where: 'book_path = ?',
+          whereArgs: <Object?>[path],
+        );
+        await txn.delete(
+          _quotesTable,
+          where: 'book_path = ?',
+          whereArgs: <Object?>[path],
+        );
       }
     });
   }
@@ -684,7 +772,89 @@ class AppDatabase {
       await txn.delete(_booksTable);
       await txn.delete(_shelfBooksTable);
       await txn.delete(_bookHistoryTable);
+      await txn.delete(_bookmarksTable);
+      await txn.delete(_quotesTable);
     });
+  }
+
+  Future<List<BookBookmark>> getBookmarksForBook(
+    String bookPath, {
+    String? fingerprint,
+  }) async {
+    final db = await database;
+    final hasFp = fingerprint != null && fingerprint.isNotEmpty;
+    final rows = await db.query(
+      _bookmarksTable,
+      where: hasFp ? '(book_path = ? OR book_fingerprint = ?)' : 'book_path = ?',
+      whereArgs: hasFp ? <Object?>[bookPath, fingerprint] : <Object?>[bookPath],
+      orderBy: 'page_number ASC, chapter_progress ASC, created_at DESC',
+    );
+    return rows.map(BookBookmark.fromMap).toList(growable: false);
+  }
+
+  Future<BookBookmark> insertBookmark(BookBookmark bookmark) async {
+    final db = await database;
+    final map = bookmark.toMap()..remove('id');
+    final id = await db.insert(_bookmarksTable, map);
+    return bookmark.copyWith(id: id);
+  }
+
+  Future<void> deleteBookmark(int id) async {
+    final db = await database;
+    await db.delete(
+      _bookmarksTable,
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+    );
+  }
+
+  Future<List<BookQuote>> getQuotesForBook(
+    String bookPath, {
+    String? fingerprint,
+  }) async {
+    final db = await database;
+    final hasFp = fingerprint != null && fingerprint.isNotEmpty;
+    final rows = await db.query(
+      _quotesTable,
+      where: hasFp ? '(book_path = ? OR book_fingerprint = ?)' : 'book_path = ?',
+      whereArgs: hasFp ? <Object?>[bookPath, fingerprint] : <Object?>[bookPath],
+      orderBy: 'page_number ASC, created_at DESC',
+    );
+    return rows.map(BookQuote.fromMap).toList(growable: false);
+  }
+
+  Future<BookQuote> insertQuote(BookQuote quote) async {
+    final db = await database;
+    final map = quote.toMap()..remove('id');
+    final id = await db.insert(_quotesTable, map);
+    return quote.copyWith(id: id);
+  }
+
+  Future<void> updateQuote({
+    required int id,
+    String? note,
+    required HighlightColor color,
+  }) async {
+    final db = await database;
+    final trimmed = note?.trim();
+    await db.update(
+      _quotesTable,
+      <String, Object?>{
+        'note': (trimmed == null || trimmed.isEmpty) ? null : trimmed,
+        'color': color.storageKey,
+      },
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+    );
+  }
+
+  Future<void> deleteQuote(int id) async {
+    final db = await database;
+    await db.delete(
+      _quotesTable,
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+    );
   }
 
   Future<void> updateReadingProgress({
