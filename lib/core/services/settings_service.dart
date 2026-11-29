@@ -20,6 +20,7 @@ class SettingsService {
   static const _keyReaderParagraphSpacing = 'reader_paragraph_spacing';
   static const _keyReaderHorizontalPadding = 'reader_horizontal_padding';
   static const _keyReaderJustified = 'reader_justified';
+  static const _keyReaderPageTurnAnimation = 'reader_page_turn_animation';
   static const _keyTtsRate = 'tts_rate';
   static const _keyTtsPitch = 'tts_pitch';
   static const _keyTtsVoiceName = 'tts_voice_name';
@@ -110,6 +111,9 @@ class SettingsService {
                   defaults.horizontalPadding)
               .clamp(12.0, 44.0),
       justified: _prefs.getBool(_keyReaderJustified) ?? defaults.justified,
+      pageTurnAnimation:
+          _prefs.getBool(_keyReaderPageTurnAnimation) ??
+          defaults.pageTurnAnimation,
     );
   }
 
@@ -121,6 +125,7 @@ class SettingsService {
       _prefs.setDouble(_keyReaderParagraphSpacing, value.paragraphSpacing),
       _prefs.setDouble(_keyReaderHorizontalPadding, value.horizontalPadding),
       _prefs.setBool(_keyReaderJustified, value.justified),
+      _prefs.setBool(_keyReaderPageTurnAnimation, value.pageTurnAnimation),
     ]);
   }
 

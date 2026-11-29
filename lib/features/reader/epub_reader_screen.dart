@@ -22,9 +22,11 @@ import 'widgets/quote_editor_sheet.dart';
 import 'widgets/reader_annotations_sheet.dart';
 import 'widgets/reader_appearance_sheet.dart';
 import 'widgets/reader_orientation_sheet.dart';
+import 'widgets/reader_page_turn_transition.dart';
 import 'widgets/reader_tts_bar.dart';
 
 enum _EpubMenuAction {
+  ttsSettings,
   annotations,
   dictionary,
   orientation,
@@ -420,13 +422,14 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
   }
 
   void _goToPreviousPage({required bool hasPrevChapter}) {
+    final animated = widget.settingsController.typography.pageTurnAnimation;
     if (_currentPageInChapter > 0) {
       final targetViewIndex =
           (_currentPageInChapter - 1) + (hasPrevChapter ? 1 : 0);
       _pageController?.animateToPage(
         targetViewIndex,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
+        duration: Duration(milliseconds: animated ? 380 : 220),
+        curve: animated ? Curves.easeInOutCubic : Curves.easeOutCubic,
       );
     } else if (_currentChapter > 1) {
       _goToChapter(_currentChapter - 1, openAtLastPage: true);
@@ -438,13 +441,14 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
     required bool hasNextChapter,
     required int pageCount,
   }) {
+    final animated = widget.settingsController.typography.pageTurnAnimation;
     if (_currentPageInChapter < pageCount - 1) {
       final targetViewIndex =
           (_currentPageInChapter + 1) + (hasPrevChapter ? 1 : 0);
       _pageController?.animateToPage(
         targetViewIndex,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
+        duration: Duration(milliseconds: animated ? 380 : 220),
+        curve: animated ? Curves.easeInOutCubic : Curves.easeOutCubic,
       );
     } else if (_currentChapter < _chapterCount) {
       _goToChapter(_currentChapter + 1);
@@ -939,6 +943,10 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
                     onOpenAnnotations: _openAnnotationsSheet,
                     onOpenDictionary: () =>
                         DictionarySheet.show(context, initialWord: ''),
+                    onOpenTtsSettings: () => ReaderTtsSettingsSheet.show(
+                      context,
+                      settingsController: widget.settingsController,
+                    ),
                     onToggleTts: _handleListenPressed,
                     onOpenSearch: () {
                       setState(() {
@@ -1195,35 +1203,40 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
                   final pageIndex = viewIndex - (hasPrevChapter ? 1 : 0);
                   final page = pages[pageIndex];
 
-                  return Container(
-                    color: pageBg,
-                    padding: EdgeInsets.fromLTRB(
-                      typography.horizontalPadding,
-                      topInset,
-                      typography.horizontalPadding,
-                      bottomInset,
-                    ),
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      child: SizedBox(
-                        width: contentWidth,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            for (var i = 0; i < page.blocks.length; i++)
-                              _buildBlock(
-                                block: page.blocks[i],
-                                isFirstOnPage: i == 0,
-                                isLastOnPage: i == page.blocks.length - 1,
-                                textColor: pageText,
-                                typography: typography,
-                                textAlign: textAlign,
-                                chapterQuotes: _quotes
-                                    .where((q) => q.pageNumber == _currentChapter)
-                                    .toList(growable: false),
-                              ),
-                          ],
+                  return ReaderPageTurnItem(
+                    controller: _pageController!,
+                    index: viewIndex,
+                    enabled: typography.pageTurnAnimation,
+                    child: Container(
+                      color: pageBg,
+                      padding: EdgeInsets.fromLTRB(
+                        typography.horizontalPadding,
+                        topInset,
+                        typography.horizontalPadding,
+                        bottomInset,
+                      ),
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        child: SizedBox(
+                          width: contentWidth,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              for (var i = 0; i < page.blocks.length; i++)
+                                _buildBlock(
+                                  block: page.blocks[i],
+                                  isFirstOnPage: i == 0,
+                                  isLastOnPage: i == page.blocks.length - 1,
+                                  textColor: pageText,
+                                  typography: typography,
+                                  textAlign: textAlign,
+                                  chapterQuotes: _quotes
+                                      .where((q) => q.pageNumber == _currentChapter)
+                                      .toList(growable: false),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -1358,6 +1371,7 @@ class _EpubTopBar extends StatelessWidget {
     required this.onToggleBookmark,
     required this.onOpenAnnotations,
     required this.onOpenDictionary,
+    required this.onOpenTtsSettings,
     required this.onToggleTts,
     required this.onOpenSearch,
     required this.onOpenChapters,
@@ -1377,6 +1391,7 @@ class _EpubTopBar extends StatelessWidget {
   final VoidCallback onToggleBookmark;
   final VoidCallback onOpenAnnotations;
   final VoidCallback onOpenDictionary;
+  final VoidCallback onOpenTtsSettings;
   final VoidCallback onToggleTts;
   final VoidCallback onOpenSearch;
   final VoidCallback onOpenChapters;
@@ -1471,6 +1486,8 @@ class _EpubTopBar extends StatelessWidget {
                 icon: Icon(Icons.more_vert_rounded, color: fg),
                 onSelected: (action) {
                   switch (action) {
+                    case _EpubMenuAction.ttsSettings:
+                      onOpenTtsSettings();
                     case _EpubMenuAction.annotations:
                       onOpenAnnotations();
                     case _EpubMenuAction.dictionary:
@@ -1482,6 +1499,16 @@ class _EpubTopBar extends StatelessWidget {
                   }
                 },
                 itemBuilder: (context) => <PopupMenuEntry<_EpubMenuAction>>[
+                  const PopupMenuItem<_EpubMenuAction>(
+                    value: _EpubMenuAction.ttsSettings,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(Icons.record_voice_over_outlined, size: 20),
+                        SizedBox(width: 10),
+                        Text('Vozes e ritmo'),
+                      ],
+                    ),
+                  ),
                   const PopupMenuItem<_EpubMenuAction>(
                     value: _EpubMenuAction.annotations,
                     child: Row(

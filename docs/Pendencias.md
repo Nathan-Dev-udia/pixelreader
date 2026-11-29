@@ -1,64 +1,63 @@
 # Pendências — PixelReader
 
-Lista de tarefas e funcionalidades planejadas para o desenvolvimento do **PixelReader**. Conforme cada item for concluído, ele deve ser marcado e registrado em [Funcionalidades.md](file:///home/nathan/Projetos/flutter/pixelreader/docs/Funcionalidades.md).
+Lista de tarefas e funcionalidades planejadas para a evolução do **PixelReader**. Conforme cada item for concluído, ele é marcado aqui e documentado em [Funcionalidades.md](Funcionalidades.md).
 
-## Infraestrutura e Distribuição (Cloudflare R2)
+## Infraestrutura e Distribuição
 
-- [x] Criar bucket no Cloudflare R2 para hospedar o APK e o JSON de versão (sem publicação na Play Store).
-- [ ] Definir `applicationId` definitivo no Android (ex.: `com.nathan.pixelreader`) antes do primeiro build de release.
-- [ ] Configurar build do APK de release e upload do APK + JSON de metadados no Cloudflare R2 (mesmo padrão do projeto `pixelplanner`).
-- [ ] Implementar verificação de atualização no app via JSON hospedado no Cloudflare R2.
+- [x] Configurar build do APK de release assinado no GitHub Actions (`arm64`) e publicação automática na aba Releases.
+- [x] Implementar verificação de atualização no app via GitHub Releases com instalador interno (`AppUpdateService` / `AppUpdateDialog`).
+- [ ] Definir `applicationId` definitivo no Android (ex.: `com.nathan.pixelreader`) caso deseje publicar em loja no futuro (requer atenção na migração de instalação sobre versões `com.example.pixelreader`).
 
-## Base do Projeto e Identidade Visual (Estilo Kindle)
+## Base do Projeto e Persistência Local
 
-- [x] Definir tema, tipografia e interface limpa/confortável inspirada no Kindle.
-- [x] Estruturar arquitetura do app e persistência local (biblioteca, progresso, favoritos e cache de capas) com funcionamento 100% offline.
-- [ ] Expandir persistência local para notas, citações, marcadores e palavras salvas do dicionário.
+- [x] Definir tema, tipografia e interface minimalista em tom de papel com modo claro/escuro.
+- [x] Estruturar arquitetura do app e persistência local (biblioteca, progresso, favoritos, estantes, desejos e cache de capas) 100% offline.
+- [x] Expandir persistência local para marcadores (`book_bookmarks`) e citações/destaques com notas (`book_quotes`).
+- [ ] Persistir histórico de palavras consultadas no dicionário.
 
 ## Biblioteca e Gerenciamento de Arquivos
 
-- [x] Permitir ao usuário escolher uma ou mais pastas específicas do dispositivo para leitura de documentos (evitando varredura global lenta por padrão).
-- [x] Adicionar opção rápida/explícita de "Ler todos os documentos" do dispositivo.
+- [x] Permitir escolher pastas específicas do dispositivo para leitura (evitando varredura global lenta por padrão) + opção **"Ler todos os documentos"**.
+- [x] Usar capa nativa do PDF (página 1) e EPUB por padrão, com opção de buscar metadados e capas alternativas online.
 - [x] Modos de visualização da biblioteca: completa, resumida e grade.
-- [ ] Adicionar modo de visualização em miniaturas focado em capas.
-- [x] Usar a própria capa do arquivo (PDF) como capa padrão.
-- [x] Opção de baixar metadados ao identificar um livro (autor, ano de lançamento, avaliações e capas alternativas).
+- [x] Gerenciamento de acervo: ocultar/restaurar livro da biblioteca, excluir arquivo do aparelho, resetar biblioteca e conservar progresso/citações/marcadores ao mover arquivos de pasta (`file_fingerprint`).
+- [ ] Adicionar modo de visualização focado apenas em miniaturas grandes de capas (sem título/rodapé).
 
 ## Formatos Suportados
 
-- [x] Suporte básico a PDF (leitura, progresso, capa, navegação e Modo Leitura Reflow opcional).
-- [x] Suporte a EPUB (leitura estilo Kindle, capa, sumário e busca).
-- [ ] Suporte a MOBI, AZW3, FB2, DOC, DOCX, RTF, TXT, CHM e DjVu.
+- [x] Suporte completo a **PDF** (Modo Documento + Modo Leitura Reflow opcional).
+- [x] Suporte completo a **EPUB** (leitura paginada, sumário, busca, capa e anotações).
+- [ ] Suporte a **MOBI, AZW3, FB2, DOC, DOCX, RTF, TXT, CHM e DjVu**.
 
 ## Experiência de Leitura e Navegação
 
-- [x] Temas de leitura: Dia, Noite (cinza-carvão), Sépia e Console.
+- [x] Temas de leitura: Dia, Noite, Sépia e Console.
+- [x] Controle tipográfico (EPUB e PDF Reflow): fonte, tamanho, espaçamento entre linhas e parágrafos, margens, alinhamento (justificado ou à esquerda) e **animação 3D de virada de página**.
+- [x] Miniaturas de páginas, sumário hierárquico, busca interna com contexto e histórico de saltos.
+- [x] Orientação explícita por sessão (Rotação livre, Retrato, Paisagem Esq/Dir).
 - [ ] Ajuste fino de brilho deslizando o dedo na borda da tela.
-- [x] Controle tipográfico (EPUB e PDF Reflow): fonte, tamanho, espaçamento entre linhas e parágrafos, margens e alinhamento (justificado ou à esquerda).
 - [ ] Hifenização automática no leitor fluido.
-- [ ] Fontes personalizadas ("Minhas fontes"): importar e instalar arquivos de fonte próprios.
-- [x] Miniaturas de páginas para navegação visual rápida em arquivos longos.
-- [x] Sumário (navegação entre capítulos) e histórico de saltos (voltar rapidamente após clicar em links internos ou notas de rodapé).
-- [x] Busca interna no livro listando ocorrências com contexto.
-- [x] Orientação e bloqueio de tela (retrato/paisagem independente do sistema).
-- [ ] Virada de páginas pelos botões de volume.
+- [ ] Fontes personalizadas ("Minhas fontes"): importar e instalar arquivos `.ttf`/`.otf` próprios.
+- [ ] Virada de páginas pelos botões físicos de volume.
 
 ## Recursos Avançados de Documentos
 
-- [ ] Recorte automático de margens (PDF e DjVu).
-- [x] Modo de coluna única (reflow) opcional para PDFs de texto corrido.
-- [ ] Notas de rodapé em pop-up (EPUB, FB2 e DOCX).
-- [ ] Modo multijanela (tela dividida lado a lado ou um acima do outro) e divisão de documentos.
+- [x] Modo de coluna única (reflow) opcional para PDFs de texto corrido, com decomposição de ligaduras (`ﬁ`, `ﬂ`, `ﬀ`, etc.).
+- [ ] Recorte automático de margens em branco (PDF Modo Documento e DjVu).
+- [ ] Notas de rodapé em pop-up flutuante (EPUB, FB2 e DOCX).
+- [ ] Modo multijanela (tela dividida para comparar dois livros ou livro + tradução) e divisão de documentos.
 
 ## Grifos, Anotações e Dicionário
 
-- [ ] Grifos e anotações com cores extras para destaques (por categoria/importância), comentários pessoais e exportação de citações como texto ou arquivo.
-- [ ] Seção unificada de Citações, Notas, Marcadores e Resenhas de todos os livros.
-- [ ] Integração com dicionários offline instalados no Android (ColorDict, GoldenDict, Livio) e envio de trechos para o Google Tradutor.
-- [ ] Seção unificada de Dicionário reunindo palavras pesquisadas ou salvas durante a leitura.
+- [x] Destaques no texto com 4 cores configuráveis, notas pessoais e marcadores por livro.
+- [x] Dicionário gratuito integrado na seleção de texto e menu do leitor (Wikcionário PT + Free Dictionary EN).
+- [ ] Exportação de citações e notas de um livro como texto/Markdown.
+- [ ] Seção unificada global reunindo citações, notas e marcadores de **todos os livros** em um só lugar.
+- [ ] Seção dedicada de histórico de palavras pesquisadas no dicionário.
+- [ ] Integração opcional com dicionários offline instalados no Android (ColorDict, GoldenDict, Livio) e atalho direto para o Google Tradutor.
 
-## Áudio e Sincronização
+## Áudio (TTS) e Sincronização em Nuvem
 
-- [ ] Leitura em voz alta em segundo plano (TTS), funcionando com outros apps abertos ou tela bloqueada.
-- [ ] Aba lateral (`Drawer`) com opção **Drive** (ícone do Google Drive) para navegar em pastas/arquivos do Drive, abrir documentos direto no leitor sem baixar definitivamente (streaming/cache temporário) e oferecer botão para baixar offline.
-- [ ] Sincronização via Google Drive (progresso de leitura, marcadores, citações e notas entre dispositivos).
+- [x] Leitura em voz alta em segundo plano (`TtsPlaybackService`) com tela bloqueada, notificação de mídia e suporte multi-motor organizado por idioma (Microsoft Edge Neural Online, Piper Neural Offline via `sherpa_onnx` e vozes nativas do Android).
+- [ ] Configurar OAuth Android / Google Cloud e reativar aba **Drive** (atualmente oculta em `HomeShell`, com estrutura base em `google_drive_service.dart` e `drive_tab_content.dart`) para listar pastas/arquivos do Google Drive e abrir documentos sem baixar definitivamente.
+- [ ] Sincronização via Google Drive (`appDataFolder`) para manter progresso de leitura, marcadores, citações e notas entre dispositivos.

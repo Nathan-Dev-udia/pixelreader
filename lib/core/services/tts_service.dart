@@ -96,7 +96,8 @@ class TtsPlaybackState {
   bool get isActive =>
       status == TtsStatus.loading ||
       status == TtsStatus.playing ||
-      status == TtsStatus.paused;
+      status == TtsStatus.paused ||
+      status == TtsStatus.error;
 
   bool isActiveForBook(String path) => isActive && bookPath == path;
 

@@ -95,7 +95,7 @@ class ReaderTtsBar extends StatelessWidget {
                     Expanded(
                       child: Text(
                         statusText,
-                        maxLines: 1,
+                        maxLines: state.status == TtsStatus.error ? 2 : 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 12,

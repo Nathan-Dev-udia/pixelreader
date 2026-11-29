@@ -67,8 +67,8 @@ class ReaderAppearanceSheet extends StatelessWidget {
                   ),
                   SizedBox(
                     height: math.min(
-                      310.0,
-                      MediaQuery.sizeOf(context).height * 0.62,
+                      350.0,
+                      MediaQuery.sizeOf(context).height * 0.65,
                     ),
                     child: TabBarView(
                       children: <Widget>[
@@ -337,6 +337,16 @@ class _LayoutTab extends StatelessWidget {
           selected: <bool>{typography.justified},
           onSelectionChanged: (selection) => onTypographyChanged(
             typography.copyWith(justified: selection.first),
+          ),
+        ),
+        const SizedBox(height: 14),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Animação de página'),
+          subtitle: const Text('Efeito de folha virando ao passar de página'),
+          value: typography.pageTurnAnimation,
+          onChanged: (value) => onTypographyChanged(
+            typography.copyWith(pageTurnAnimation: value),
           ),
         ),
       ],

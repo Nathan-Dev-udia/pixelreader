@@ -130,8 +130,8 @@ class EdgeTtsClient {
   static const String _chromiumFullVersion = '143.0.3650.75';
   static const String _chromiumMajorVersion = '143';
   static const String _secMsGecVersion = '2-$_chromiumFullVersion';
-  static const String _wssBaseUrl =
-      'wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1';
+  static const String _httpsUpgradeUrl =
+      'https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1';
 
   static const int _winEpochSeconds = 11644473600;
   static const int _u32Mask = 0xFFFFFFFF;
@@ -533,9 +533,9 @@ class EdgeTtsClient {
   static String generateSecMsGecV2({double? unixTimestamp}) {
     final nowSeconds =
         unixTimestamp ?? (DateTime.now().toUtc().millisecondsSinceEpoch / 1000.0);
-    var ticks = nowSeconds + _winEpochSeconds;
-    ticks -= ticks % 300;
-    final windowsTicks = (ticks * 10000000.0).round();
+    final roundedSeconds =
+        ((nowSeconds + _winEpochSeconds).floor() ~/ 300) * 300;
+    final windowsTicks = roundedSeconds * 10000000;
     final strToHash = '$windowsTicks$_trustedClientToken';
     final data = Uint8List.fromList(ascii.encode(strToHash));
     final digest = _sha256Digest(data);
@@ -547,6 +547,28 @@ class EdgeTtsClient {
     final csHex = _toUpperHex(csBytes.buffer.asUint8List());
     final shaHex = _toUpperHex(digest);
     return '$csHex-$shaHex';
+  }
+
+  /// Converte IDs curtos (`pt-BR-FranciscaNeural`) para o identificador SSML
+  /// exigido pelo Edge (`Microsoft Server Speech Text to Speech Voice (...)`).
+  static String formatSsmlVoiceName(String voiceId) {
+    final trimmed = voiceId.trim();
+    if (trimmed.startsWith('Microsoft Server Speech Text to Speech Voice (')) {
+      return trimmed;
+    }
+    final match = RegExp(
+      r'^([a-z]{2,})-([A-Z]{2,})-(.+Neural)$',
+    ).firstMatch(trimmed);
+    if (match == null) return trimmed;
+    final lang = match.group(1)!;
+    var region = match.group(2)!;
+    var name = match.group(3)!;
+    final dashIndex = name.indexOf('-');
+    if (dashIndex != -1) {
+      region = '$region-${name.substring(0, dashIndex)}';
+      name = name.substring(dashIndex + 1);
+    }
+    return 'Microsoft Server Speech Text to Speech Voice ($lang-$region, $name)';
   }
 
   static String _toUpperHex(Uint8List bytes) {
@@ -617,30 +639,60 @@ class EdgeTtsClient {
     required double pitch,
     required String outputPath,
   }) async {
-    final connectionId = _randomHex(16);
+    final connectionId = _randomHex(16).toLowerCase();
     final secMsGec = generateSecMsGecV2();
-    final url =
-        '$_wssBaseUrl?TrustedClientToken=$_trustedClientToken'
-        '&ConnectionId=$connectionId'
-        '&Sec-MS-GEC=$secMsGec'
-        '&Sec-MS-GEC-Version=$_secMsGecVersion';
+    final uri = Uri.parse(
+      '$_httpsUpgradeUrl?TrustedClientToken=$_trustedClientToken'
+      '&ConnectionId=$connectionId'
+      '&Sec-MS-GEC=$secMsGec'
+      '&Sec-MS-GEC-Version=$_secMsGecVersion',
+    );
 
-    final headers = <String, dynamic>{
-      'Pragma': 'no-cache',
-      'Cache-Control': 'no-cache',
-      'Origin': 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold',
-      'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-          '(KHTML, like Gecko) Chrome/$_chromiumMajorVersion.0.0.0 Safari/537.36 '
-          'Edg/$_chromiumMajorVersion.0.0.0',
-      'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
-      'Cookie': 'muid=${_randomHex(16)};',
-    };
+    final keyRand = Random.secure();
+    final keyBytes = Uint8List.fromList(
+      List<int>.generate(16, (_) => keyRand.nextInt(256)),
+    );
+    final wsKey = base64.encode(keyBytes);
 
+    final httpClient = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 12);
     WebSocket? socket;
     try {
-      socket = await WebSocket.connect(url, headers: headers).timeout(
+      final req = await httpClient.getUrl(uri).timeout(
         const Duration(seconds: 12),
+      );
+      req.headers.set('Connection', 'Upgrade');
+      req.headers.set('Upgrade', 'websocket');
+      req.headers.set('Sec-WebSocket-Key', wsKey);
+      req.headers.set('Sec-WebSocket-Version', '13');
+      req.headers.set('Pragma', 'no-cache');
+      req.headers.set('Cache-Control', 'no-cache');
+      req.headers.set(
+        'Origin',
+        'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold',
+      );
+      req.headers.set(
+        'User-Agent',
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/$_chromiumMajorVersion.0.0.0 Safari/537.36 '
+        'Edg/$_chromiumMajorVersion.0.0.0',
+      );
+      req.headers.set('Accept-Language', 'en-US,en;q=0.9');
+      req.headers.set('Cookie', 'muid=${_randomHex(16)};');
+
+      final response = await req.close().timeout(const Duration(seconds: 12));
+      if (response.statusCode != HttpStatus.switchingProtocols) {
+        await response.drain<void>();
+        throw WebSocketException(
+          'HTTP ${response.statusCode} ${response.reasonPhrase}',
+        );
+      }
+
+      final rawSocket = await response.detachSocket();
+      socket = WebSocket.fromUpgradedSocket(
+        rawSocket,
+        serverSide: false,
+        compression: CompressionOptions.compressionOff,
       );
 
       final timestamp = _httpDateString();
@@ -653,13 +705,14 @@ class EdgeTtsClient {
           '"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}\r\n';
       socket.add(configPayload);
 
-      final requestId = _randomHex(16);
+      final requestId = _randomHex(16).toLowerCase();
       final escapedText = _escapeXml(text);
       final rateStr = _formatRate(rate);
       final pitchStr = _formatPitch(pitch);
+      final ssmlVoice = formatSsmlVoiceName(voiceId);
       final ssml =
-          "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='pt-BR'>"
-          "<voice name='$voiceId'>"
+          "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>"
+          "<voice name='$ssmlVoice'>"
           "<prosody pitch='$pitchStr' rate='$rateStr' volume='+0%'>$escapedText</prosody>"
           '</voice></speak>';
 
@@ -736,13 +789,17 @@ class EdgeTtsClient {
       throw Exception(
         'Tempo esgotado ao conectar à voz online da Microsoft. Verifique sua internet.',
       );
-    } on WebSocketException {
+    } on WebSocketException catch (error) {
       throw Exception(
-        'Não foi possível conectar ao servidor de voz da Microsoft. Verifique sua internet ou tente uma voz offline.',
+        'Não foi possível conectar ao servidor de voz da Microsoft (${error.message}). Verifique sua internet ou tente uma voz offline.',
       );
     } finally {
       try {
         await socket?.close();
+      } catch (_) {
+      }
+      try {
+        httpClient.close();
       } catch (_) {
       }
     }

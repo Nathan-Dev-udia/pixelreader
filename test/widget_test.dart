@@ -434,24 +434,41 @@ void main() {
         'Era uma noite fria e despropositada na cidade. Ninguém imaginava o que viria.',
       );
       expect(paragraphs[1], 'Segundo parágrafo curto.');
+
+      const ligatureRaw =
+          'a\uFB01nal, con\uFB01rma\u00E7\u00E3o, re\uFB02etem, pro\uFB01ssional, '
+          'o\uFB00line, o\uFB03ce, ba\uFB04e';
+      expect(
+        formatPdfTextForReflow(ligatureRaw).single,
+        'afinal, confirmação, refletem, profissional, offline, office, baffle',
+      );
     });
 
-    test('ReaderTypographySettings copyWith updates targeted fields', () {
+    test('ReaderTypographySettings copyWith updates targeted fields', () async {
       const defaults = ReaderTypographySettings.defaults;
       final updated = defaults.copyWith(
         fontFamily: ReaderFontFamily.sans,
         fontSize: 22,
         justified: false,
+        pageTurnAnimation: true,
       );
 
+      expect(defaults.pageTurnAnimation, isFalse);
       expect(updated.fontFamily, ReaderFontFamily.sans);
       expect(updated.fontSize, 22);
       expect(updated.justified, isFalse);
+      expect(updated.pageTurnAnimation, isTrue);
       expect(updated.lineHeight, defaults.lineHeight);
       expect(ReaderFontFamily.fromKey('literaria'), ReaderFontFamily.literaria);
       expect(ReaderFontFamily.fromKey('classica'), ReaderFontFamily.classica);
       expect(ReaderFontFamily.fromKey('slab'), ReaderFontFamily.slab);
       expect(ReaderFontFamily.fromKey('lato'), ReaderFontFamily.lato);
+
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final settingsService = await SettingsService.create();
+      final controller = SettingsController(settingsService);
+      await controller.updateTypography(updated);
+      expect(settingsService.getReaderTypography().pageTurnAnimation, isTrue);
     });
 
     test('EpubParser parses minimal EPUB archive with chapters and italics', () {
@@ -1541,7 +1558,22 @@ void main() {
       expect(tokenA, tokenB);
       expect(tokenA, isNot(tokenDifferentWindow));
       expect(
-        RegExp(r'^[0-9A-F]{16}-[0-9A-F]{64}$').hasMatch(tokenA),
+        tokenA,
+        '2CD23A2CA0B2595A-F3C846C370E05F9CC83ACC5F995C5F5D87A4D0F14CE8936A0F902E64099E38A2',
+      );
+      expect(
+        EdgeTtsClient.formatSsmlVoiceName('pt-BR-FranciscaNeural'),
+        'Microsoft Server Speech Text to Speech Voice (pt-BR, FranciscaNeural)',
+      );
+      expect(
+        EdgeTtsClient.formatSsmlVoiceName('pt-BR-ThalitaMultilingualNeural'),
+        'Microsoft Server Speech Text to Speech Voice (pt-BR, ThalitaMultilingualNeural)',
+      );
+      expect(
+        const TtsPlaybackState(
+          status: TtsStatus.error,
+          bookPath: '/a.epub',
+        ).isActiveForBook('/a.epub'),
         isTrue,
       );
     });

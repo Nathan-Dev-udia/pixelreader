@@ -902,7 +902,8 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
 
     private fun restartIfActive() {
         val shouldRestart = synchronized(stateLock) {
-            queue.isNotEmpty() && (status == "playing" || status == "loading")
+            queue.isNotEmpty() &&
+                (status == "playing" || status == "loading" || status == "error")
         }
         if (shouldRestart) {
             speakCurrentChunk()

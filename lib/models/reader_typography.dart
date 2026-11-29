@@ -33,6 +33,7 @@ class ReaderTypographySettings {
     this.paragraphSpacing = 14.0,
     this.horizontalPadding = 24.0,
     this.justified = true,
+    this.pageTurnAnimation = false,
   });
 
   static const ReaderTypographySettings defaults = ReaderTypographySettings();
@@ -43,6 +44,7 @@ class ReaderTypographySettings {
   final double paragraphSpacing;
   final double horizontalPadding;
   final bool justified;
+  final bool pageTurnAnimation;
 
   /// Estilo base explícito para garantir medição e renderização idênticas
   /// (sem herdar `letterSpacing` do Material 3).
@@ -64,6 +66,7 @@ class ReaderTypographySettings {
     double? paragraphSpacing,
     double? horizontalPadding,
     bool? justified,
+    bool? pageTurnAnimation,
   }) {
     return ReaderTypographySettings(
       fontFamily: fontFamily ?? this.fontFamily,
@@ -72,6 +75,7 @@ class ReaderTypographySettings {
       paragraphSpacing: paragraphSpacing ?? this.paragraphSpacing,
       horizontalPadding: horizontalPadding ?? this.horizontalPadding,
       justified: justified ?? this.justified,
+      pageTurnAnimation: pageTurnAnimation ?? this.pageTurnAnimation,
     );
   }
 }

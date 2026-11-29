@@ -23,11 +23,13 @@ import 'widgets/reader_annotations_sheet.dart';
 import 'widgets/reader_appearance_sheet.dart';
 import 'widgets/reader_orientation_sheet.dart';
 import 'widgets/reader_outline_sheet.dart';
+import 'widgets/reader_page_turn_transition.dart';
 import 'widgets/reader_search_bar.dart';
 import 'widgets/reader_thumbnails_sheet.dart';
 import 'widgets/reader_tts_bar.dart';
 
 enum _ReaderMenuAction {
+  ttsSettings,
   annotations,
   dictionary,
   orientation,
@@ -442,6 +444,19 @@ class _ReaderScreenState extends State<ReaderScreen> {
     if (controller == null || !controller.hasClients) return;
     final maxIndex = math.max<int>(0, _pageCount - 1);
     final targetIndex = (pageNumber - 1).clamp(0, maxIndex);
+    final currentIndex =
+        (controller.page ?? controller.initialPage.toDouble()).round();
+    if (widget.settingsController.typography.pageTurnAnimation &&
+        (targetIndex - currentIndex).abs() == 1) {
+      unawaited(
+        controller.animateToPage(
+          targetIndex,
+          duration: const Duration(milliseconds: 380),
+          curve: Curves.easeInOutCubic,
+        ),
+      );
+      return;
+    }
     _syncingReflowPage = true;
     controller.jumpToPage(targetIndex);
     _syncingReflowPage = false;
@@ -987,6 +1002,10 @@ class _ReaderScreenState extends State<ReaderScreen> {
                     onOpenAnnotations: _openAnnotationsSheet,
                     onOpenDictionary: () =>
                         DictionarySheet.show(context, initialWord: ''),
+                    onOpenTtsSettings: () => ReaderTtsSettingsSheet.show(
+                      context,
+                      settingsController: widget.settingsController,
+                    ),
                     onToggleTts: _handleListenPressed,
                     onToggleReflow: _toggleReflowMode,
                     onOpenAppearance: () => ReaderAppearanceSheet.show(
@@ -1119,6 +1138,7 @@ class _ReaderTopBar extends StatelessWidget {
     required this.onToggleBookmark,
     required this.onOpenAnnotations,
     required this.onOpenDictionary,
+    required this.onOpenTtsSettings,
     required this.onToggleTts,
     required this.onToggleReflow,
     required this.onOpenAppearance,
@@ -1142,6 +1162,7 @@ class _ReaderTopBar extends StatelessWidget {
   final VoidCallback onToggleBookmark;
   final VoidCallback onOpenAnnotations;
   final VoidCallback onOpenDictionary;
+  final VoidCallback onOpenTtsSettings;
   final VoidCallback onToggleTts;
   final VoidCallback onToggleReflow;
   final VoidCallback onOpenAppearance;
@@ -1266,6 +1287,8 @@ class _ReaderTopBar extends StatelessWidget {
                 icon: Icon(Icons.more_vert_rounded, color: fg),
                 onSelected: (action) {
                   switch (action) {
+                    case _ReaderMenuAction.ttsSettings:
+                      onOpenTtsSettings();
                     case _ReaderMenuAction.annotations:
                       onOpenAnnotations();
                     case _ReaderMenuAction.dictionary:
@@ -1277,6 +1300,16 @@ class _ReaderTopBar extends StatelessWidget {
                   }
                 },
                 itemBuilder: (context) => <PopupMenuEntry<_ReaderMenuAction>>[
+                  const PopupMenuItem<_ReaderMenuAction>(
+                    value: _ReaderMenuAction.ttsSettings,
+                    child: Row(
+                      children: <Widget>[
+                        Icon(Icons.record_voice_over_outlined, size: 20),
+                        SizedBox(width: 10),
+                        Text('Vozes e ritmo'),
+                      ],
+                    ),
+                  ),
                   const PopupMenuItem<_ReaderMenuAction>(
                     value: _ReaderMenuAction.annotations,
                     child: Row(
@@ -1522,8 +1555,9 @@ class _PdfReflowBody extends StatelessWidget {
             loadingPages.contains(pageNumber) || !reflowCache.containsKey(pageNumber);
         final paragraphs = reflowCache[pageNumber] ?? const <String>[];
 
+        final Widget pageChild;
         if (isLoading) {
-          return GestureDetector(
+          pageChild = GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: onTap,
             child: Container(
@@ -1532,10 +1566,8 @@ class _PdfReflowBody extends StatelessWidget {
               child: CircularProgressIndicator(color: fg),
             ),
           );
-        }
-
-        if (paragraphs.isEmpty) {
-          return GestureDetector(
+        } else if (paragraphs.isEmpty) {
+          pageChild = GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: onTap,
             child: Container(
@@ -1578,80 +1610,87 @@ class _PdfReflowBody extends StatelessWidget {
               ),
             ),
           );
-        }
-
-        return ReaderSelectableRegion(
-          onHighlightQuote: onHighlightQuote,
-          onDefineWord: onDefineWord,
-          onShortTapUp: (_) => onTap(),
-          child: Container(
-            color: bg,
-            child: SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(
-                typography.horizontalPadding,
-                84,
-                typography.horizontalPadding,
-                156,
-              ),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 680),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      ...paragraphs.map(
-                        (paragraph) => Padding(
-                          padding: EdgeInsets.only(
-                            bottom: typography.paragraphSpacing,
-                          ),
-                          child: Text.rich(
-                            TextSpan(
-                              children: buildHighlightedTextSpans(
-                                text: paragraph,
-                                quotes: quotes
-                                    .where((q) => q.pageNumber == pageNumber)
-                                    .toList(growable: false),
-                                style: textStyle,
-                              ),
+        } else {
+          pageChild = ReaderSelectableRegion(
+            onHighlightQuote: onHighlightQuote,
+            onDefineWord: onDefineWord,
+            onShortTapUp: (_) => onTap(),
+            child: Container(
+              color: bg,
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  typography.horizontalPadding,
+                  84,
+                  typography.horizontalPadding,
+                  156,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 680),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        ...paragraphs.map(
+                          (paragraph) => Padding(
+                            padding: EdgeInsets.only(
+                              bottom: typography.paragraphSpacing,
                             ),
-                            textAlign: textAlign,
+                            child: Text.rich(
+                              TextSpan(
+                                children: buildHighlightedTextSpans(
+                                  text: paragraph,
+                                  quotes: quotes
+                                      .where((q) => q.pageNumber == pageNumber)
+                                      .toList(growable: false),
+                                  style: textStyle,
+                                ),
+                              ),
+                              textAlign: textAlign,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 20),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: <Widget>[
-                          OutlinedButton.icon(
-                            onPressed: pageNumber > 1
-                                ? () => onJumpToPage(pageNumber - 1)
-                                : null,
-                            icon: const Icon(Icons.chevron_left_rounded),
-                            label: Text(
-                              pageNumber > 1
-                                  ? 'Pág. ${pageNumber - 1}'
-                                  : 'Anterior',
+                        const SizedBox(height: 20),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: <Widget>[
+                            OutlinedButton.icon(
+                              onPressed: pageNumber > 1
+                                  ? () => onJumpToPage(pageNumber - 1)
+                                  : null,
+                              icon: const Icon(Icons.chevron_left_rounded),
+                              label: Text(
+                                pageNumber > 1
+                                    ? 'Pág. ${pageNumber - 1}'
+                                    : 'Anterior',
+                              ),
                             ),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: pageNumber < pageCount
-                                ? () => onJumpToPage(pageNumber + 1)
-                                : null,
-                            icon: const Icon(Icons.chevron_right_rounded),
-                            label: Text(
-                              pageNumber < pageCount
-                                  ? 'Pág. ${pageNumber + 1}'
-                                  : 'Próxima',
+                            OutlinedButton.icon(
+                              onPressed: pageNumber < pageCount
+                                  ? () => onJumpToPage(pageNumber + 1)
+                                  : null,
+                              icon: const Icon(Icons.chevron_right_rounded),
+                              label: Text(
+                                pageNumber < pageCount
+                                    ? 'Pág. ${pageNumber + 1}'
+                                    : 'Próxima',
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ],
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
+          );
+        }
+
+        return ReaderPageTurnItem(
+          controller: pageController,
+          index: index,
+          enabled: typography.pageTurnAnimation,
+          child: pageChild,
         );
       },
     );

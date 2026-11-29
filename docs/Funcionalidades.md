@@ -1,26 +1,30 @@
 # Funcionalidades Implementadas — PixelReader
 
-Registro vivo do que o aplicativo já faz até o momento.
+Registro vivo do que o aplicativo já entrega até o momento.
 
-## Base do Projeto e Arquitetura
+## Base do Projeto, Arquitetura e CI/CD
 
-- [x] Projeto Flutter inicializado exclusivamente para Android (`pixelreader`).
-- [x] Estrutura de documentação em `docs/` ([Arquitetura.md](file:///home/nathan/Projetos/flutter/pixelreader/docs/Arquitetura.md), [Pendencias.md](file:///home/nathan/Projetos/flutter/pixelreader/docs/Pendencias.md), [Funcionalidades.md](file:///home/nathan/Projetos/flutter/pixelreader/docs/Funcionalidades.md)).
-- [x] Arquitetura modular simples (`models`, `core/database`, `core/services`, `core/theme`, `controllers`, `features`).
-- [x] Banco de dados SQLite local (`pixelreader.db`) com sincronização transacional em lote e preservação do histórico de leitura.
-- [x] Identidade visual inspirada no Kindle com tema **Papel (Claro)**, tema **Escuro** e opção de seguir o sistema.
+- [x] Projeto Flutter estruturado para Android (`pixelreader`).
+- [x] Documentação viva em `docs/` ([Arquitetura.md](Arquitetura.md), [Pendencias.md](Pendencias.md), [Funcionalidades.md](Funcionalidades.md)).
+- [x] Arquitetura modular (`models`, `core/database`, `core/services`, `core/theme`, `controllers`, `features`) com ponte nativa Android (`MainActivity.kt` e `TtsPlaybackService.kt`).
+- [x] Banco de dados SQLite local (`pixelreader.db`, versão 8) com sincronização transacional em lote e tabelas para livros, estantes, desejos, marcadores (`book_bookmarks`) e citações/destaques (`book_quotes`).
+- [x] Identidade visual estilo papel digital com temas **Papel (Claro)**, **Escuro** e opção de seguir o sistema, incluindo textura sutil (`PaperTextureOverlay`).
+- [x] Pipeline no GitHub Actions (`.github/workflows/release-apk.yml`) gerando APK `arm64` assinado por push na branch `main`.
+- [x] Verificação automática e manual de atualizações via GitHub Releases (`AppUpdateService` e `AppUpdateDialog`), com download e instalação direta do APK no app.
 
-## Biblioteca e Pastas
+## Biblioteca, Pastas e Gerenciamento
 
 - [x] Seleção de uma ou mais pastas específicas do dispositivo para leitura de PDFs e EPUBs (evitando varredura global lenta por padrão).
-- [x] Opção explícita **"Ler todos os documentos"** para escanear o armazenamento principal quando o usuário preferir.
-- [x] Varredura de arquivos em `Isolate` separado (`compute`) para manter a interface fluida.
+- [x] Opção explícita **"Ler todos os documentos"** para escanear o armazenamento principal quando desejado.
+- [x] Varredura de arquivos em `Isolate` separado (`compute`) para manter a interface responsiva.
+- [x] Rastreamento de conteúdo por assinatura SHA-256 parcial (`file_fingerprint`), preservando progresso, favoritos, citações e marcadores mesmo quando livros são movidos entre pastas.
+- [x] Gerenciamento por livro: **Ocultar da biblioteca** (sem apagar o arquivo do celular, com opção de restaurar itens ocultos), **Excluir arquivo do aparelho** com confirmação dupla e **Resetar biblioteca** (modo seguro mantendo histórico para arquivos movidos ou limpeza completa).
 - [x] Geração lazy de capas (página 1 de PDFs e capa embutida de EPUBs) com fila sequencial e cache JPEG em disco.
-- [x] Card **"Continuar lendo"** no topo da estante com barra de progresso e retomada direta.
+- [x] Aba **Lendo Agora** e card de retomada rápida com barra de progresso.
+- [x] Abas de **Estantes** (organização personalizada com mosaico de capas) e **Lista de Desejos** com capas e metadados.
 - [x] Busca por título/pasta, filtro de favoritos e ordenação (Recentes, Título A-Z, Mais novos).
 - [x] Modos de visualização da biblioteca: **Grade**, **Resumida** e **Completa**.
-- [x] Menu rápido ao pressionar e segurar um livro (**Abrir**, **Ver detalhes**, **Favoritar**).
-- [x] Tela de **Detalhes do livro** com autor, ano de lançamento, avaliação, sinopse, busca online via **Google Books + Open Library** (sem login) e download de **capas alternativas** salvas offline (com opção de restaurar a capa original).
+- [x] Tela de **Detalhes do livro** com autor, ano de lançamento, avaliação, sinopse, busca online via **Apple Books + Google Books + Open Library**, download de **capas alternativas** offline e acesso a marcadores e citações do livro.
 
 ## Leitor de PDF
 
@@ -31,19 +35,34 @@ Registro vivo do que o aplicativo já faz até o momento.
 - [x] **Miniaturas de páginas** em grade para navegação visual rápida em documentos longos.
 - [x] **Busca interna** no texto do PDF com destaque direto na página, navegação entre ocorrências e lista com trecho de contexto.
 - [x] **Histórico de saltos** com botão flutuante para voltar rapidamente à página anterior após pular via sumário, miniaturas, busca ou links internos.
-- [x] **Modo Leitura (Reflow) opcional para PDF:** extrai texto corrido mantendo o **Modo Documento** como padrão, com navegação por deslize lateral entre páginas, toque para ocultar menus e aviso ao ativar pela primeira vez.
-- [x] Temas de leitura aplicados no leitor: **Dia**, **Sépia**, **Noite** (cinza-carvão ergonômico) e **Console**.
-- [x] Botão para favoritar documento e seletor de orientação explícita (Rotação livre, Retrato, Paisagem Esquerda ou Paisagem Direita), ajustando automaticamente a largura da página com zoom ao deitar o PDF.
+- [x] **Modo Leitura (Reflow) opcional para PDF:** extrai texto corrido mantendo o **Modo Documento** como padrão, com navegação por deslize lateral, normalização de ligaduras tipográficas (`ﬁ`, `ﬂ`, `ﬀ`, `ﬃ`, `ﬄ`, `ﬅ`, `ﬆ`) e seleção de texto para destaque ou dicionário.
+- [x] Temas de leitura aplicados no leitor: **Dia**, **Sépia**, **Noite** e **Console**.
+- [x] Botão para favoritar documento e seletor de orientação explícita (Rotação livre, Retrato, Paisagem Esquerda ou Paisagem Direita), ajustando automaticamente a largura da página no modo documento.
 
-## Leitor de EPUB (Estilo Kindle)
+## Leitor de EPUB
 
 - [x] Parser leve de EPUB em `Isolate` separado (capítulos, entidades HTML/acentos, itálico/negrito, citações, sumário e capa embutida).
 - [x] Leitura paginada em tela cheia com **deslize horizontal** entre páginas e capítulos, toque nas bordas/centro e retomada automática na página exata onde o usuário parou.
-- [x] Painel **`Aa` (Fonte e Layout)** compartilhado com o Reflow de PDF: 7 opções de fontes offline (Serifa, Literária, Clássica, Slab, Sem Serifa, Lato, Mono), tamanho de fonte, espaçamento entre linhas e parágrafos, margens (Estreita, Média, Larga), alinhamento (Justificado / À esquerda) e cor da página.
+- [x] Painel **`Aa` (Fonte e Layout)** compartilhado com o Modo Leitura do PDF: 7 fontes offline (`Serifa`, `Literária`, `Clássica`, `Slab`, `Sem Serifa`, `Lato`, `Mono`), tamanho de fonte, espaçamento entre linhas e parágrafos, margens (`Estreita`, `Média`, `Larga`), alinhamento (`Justificado` / `À esquerda`), cor da página e toggle **Animação de página** (transição 3D simulando folha virando).
 - [x] Sumário de capítulos, busca textual em todo o livro com trecho de contexto e histórico de saltos.
+
+## Marcadores, Citações e Dicionário
+
+- [x] **Marcadores de página/capítulo:** alternância rápida no leitor, listagem em painel unificado do livro (`ReaderAnnotationsSheet`) e acesso pela tela de detalhes.
+- [x] **Destaques e Citações com notas:** seleção de texto nativa nos leitores EPUB e PDF Reflow (`ReaderSelectableRegion`) com ação **"Destacar / Citar"**, 4 cores de destaque (`HighlightColor`), nota opcional, realce visual inline no texto e edição/exclusão.
+- [x] **Dicionário gratuito integrado:** ação **"Significado"** ao selecionar uma palavra ou atalho **"Dicionário"** no menu `⋮`, consultando o Wikcionário em português (`pt.wiktionary.org`) com fallback em inglês (`api.dictionaryapi.dev`) via `DictionaryService`.
+
+## Leitura em Voz Alta (TTS Multi-Motor em Segundo Plano)
+
+- [x] Serviço nativo em primeiro plano no Android (`TtsPlaybackService.kt`) com notificação de mídia, suporte a tela bloqueada, pausa automática por perda de foco de áudio ou desconexão de fone.
+- [x] Barra compacta de controle no leitor (`ReaderTtsBar`) com trecho anterior/próximo, play/pause, velocidade, progresso e preservação da barra em caso de erro de rede/síntese para permitir retry ou troca imediata de voz.
+- [x] Seletor **`Vozes e ritmo`** (acessível pelo player e pelo menu `⋮` do leitor) organizado por idioma (`Português (BR)`, `Português (PT)`, `Inglês`, `Espanhol`, `Outros`) com 3 motores:
+  - **Microsoft Edge Neural (Online):** síntese via WebSocket com catálogo curado e aviso de requisito de internet.
+  - **Piper Neural (`sherpa_onnx`, 100% offline):** download direto de modelos selecionados no app e importação de pacotes `.tar.bz2`.
+  - **Vozes nativas do sistema Android:** listagem deduplicada com rótulos amigáveis.
 
 ---
 
 ## Convenção de Atualização
 
-- Sempre que uma tarefa de [Pendencias.md](file:///home/nathan/Projetos/flutter/pixelreader/docs/Pendencias.md) for finalizada e verificada, registre-a aqui com `- [x]` na categoria correspondente para manter o histórico claro do que o app já entrega.
+- Sempre que uma tarefa de [Pendencias.md](Pendencias.md) for finalizada e verificada, registre-a aqui com `- [x]` na categoria correspondente para manter o histórico alinhado com o código.
