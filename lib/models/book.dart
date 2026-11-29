@@ -26,6 +26,8 @@ class Book {
     this.rating,
     this.ratingsCount,
     this.isFavorite = false,
+    this.isHidden = false,
+    this.fingerprint,
   });
 
   final int? id;
@@ -47,6 +49,8 @@ class Book {
   final double? rating;
   final int? ratingsCount;
   final bool isFavorite;
+  final bool isHidden;
+  final String? fingerprint;
 
   /// Indica se o livro possui metadados ou capa alternativa salvos.
   bool get hasCustomMetadata {
@@ -132,6 +136,8 @@ class Book {
     int? ratingsCount,
     bool clearMetadata = false,
     bool? isFavorite,
+    bool? isHidden,
+    String? fingerprint,
   }) {
     return Book(
       id: id ?? this.id,
@@ -156,6 +162,8 @@ class Book {
       rating: clearMetadata ? null : (rating ?? this.rating),
       ratingsCount: clearMetadata ? null : (ratingsCount ?? this.ratingsCount),
       isFavorite: isFavorite ?? this.isFavorite,
+      isHidden: isHidden ?? this.isHidden,
+      fingerprint: fingerprint ?? this.fingerprint,
     );
   }
 
@@ -180,6 +188,8 @@ class Book {
       'rating': rating,
       'ratings_count': ratingsCount,
       'is_favorite': isFavorite ? 1 : 0,
+      'is_hidden': isHidden ? 1 : 0,
+      'file_fingerprint': fingerprint,
     };
   }
 
@@ -204,6 +214,8 @@ class Book {
       rating: (map['rating'] as num?)?.toDouble(),
       ratingsCount: (map['ratings_count'] as num?)?.toInt(),
       isFavorite: ((map['is_favorite'] as num?)?.toInt() ?? 0) == 1,
+      isHidden: ((map['is_hidden'] as num?)?.toInt() ?? 0) == 1,
+      fingerprint: map['file_fingerprint'] as String?,
     );
   }
 }

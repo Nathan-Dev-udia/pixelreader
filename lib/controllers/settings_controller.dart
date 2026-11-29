@@ -16,7 +16,8 @@ class SettingsController extends ChangeNotifier {
         _typography = _service.getReaderTypography(),
         _ttsRate = _service.getTtsRate(),
         _ttsPitch = _service.getTtsPitch(),
-        _ttsVoiceName = _service.getTtsVoiceName();
+        _ttsVoiceName = _service.getTtsVoiceName(),
+        _ttsEngine = _service.getTtsEngine();
 
   final SettingsService _service;
 
@@ -30,6 +31,7 @@ class SettingsController extends ChangeNotifier {
   double _ttsRate;
   double _ttsPitch;
   String? _ttsVoiceName;
+  String _ttsEngine;
 
   List<String> get watchedFolders => List<String>.unmodifiable(_watchedFolders);
   bool get scanAllStorage => _scanAllStorage;
@@ -41,6 +43,7 @@ class SettingsController extends ChangeNotifier {
   double get ttsRate => _ttsRate;
   double get ttsPitch => _ttsPitch;
   String? get ttsVoiceName => _ttsVoiceName;
+  String get ttsEngine => _ttsEngine;
 
   bool get hasSourcesConfigured => _scanAllStorage || _watchedFolders.isNotEmpty;
 
@@ -69,6 +72,16 @@ class SettingsController extends ChangeNotifier {
     _scanAllStorage = value;
     await _service.setScanAllStorage(value);
     notifyListeners();
+  }
+
+  Future<void> clearAllSources() async {
+    _watchedFolders = const <String>[];
+    _scanAllStorage = false;
+    notifyListeners();
+    await Future.wait(<Future<void>>[
+      _service.setWatchedFolders(const <String>[]),
+      _service.setScanAllStorage(false),
+    ]);
   }
 
   Future<void> setAppThemeMode(ThemeMode mode) async {
@@ -132,6 +145,15 @@ class SettingsController extends ChangeNotifier {
     _ttsVoiceName = target;
     notifyListeners();
     await _service.setTtsVoiceName(target);
+  }
+
+  Future<void> setTtsEngine(String value) async {
+    final normalized =
+        (value == 'edge' || value == 'piper') ? value : 'system';
+    if (_ttsEngine == normalized) return;
+    _ttsEngine = normalized;
+    notifyListeners();
+    await _service.setTtsEngine(normalized);
   }
 
   String _normalizePath(String path) {

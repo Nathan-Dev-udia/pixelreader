@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
@@ -13,8 +15,9 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const _dbName = 'pixelreader.db';
-  static const _dbVersion = 6;
+  static const _dbVersion = 7;
   static const _booksTable = 'books';
+  static const _bookHistoryTable = 'book_history';
   static const _shelvesTable = 'shelves';
   static const _shelfBooksTable = 'shelf_books';
   static const _wishlistTable = 'wishlist_items';
@@ -51,7 +54,30 @@ class AppDatabase {
             published_year INTEGER,
             rating REAL,
             ratings_count INTEGER,
-            is_favorite INTEGER NOT NULL DEFAULT 0
+            is_favorite INTEGER NOT NULL DEFAULT 0,
+            is_hidden INTEGER NOT NULL DEFAULT 0,
+            file_fingerprint TEXT
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE $_bookHistoryTable (
+            fingerprint TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            page_count INTEGER NOT NULL DEFAULT 0,
+            current_page INTEGER NOT NULL DEFAULT 1,
+            chapter_progress REAL NOT NULL DEFAULT 0.0,
+            last_read_at INTEGER,
+            custom_cover_path TEXT,
+            author TEXT,
+            synopsis TEXT,
+            genre TEXT,
+            published_year INTEGER,
+            rating REAL,
+            ratings_count INTEGER,
+            is_favorite INTEGER NOT NULL DEFAULT 0,
+            is_hidden INTEGER NOT NULL DEFAULT 0,
+            shelf_ids_json TEXT,
+            updated_at INTEGER NOT NULL
           )
         ''');
         await db.execute('''
@@ -190,6 +216,35 @@ class AppDatabase {
             'ALTER TABLE $_wishlistFoldersTable ADD COLUMN cover_path TEXT',
           );
         }
+        if (oldVersion < 7) {
+          await db.execute(
+            'ALTER TABLE $_booksTable ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0',
+          );
+          await db.execute(
+            'ALTER TABLE $_booksTable ADD COLUMN file_fingerprint TEXT',
+          );
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS $_bookHistoryTable (
+              fingerprint TEXT PRIMARY KEY,
+              title TEXT NOT NULL,
+              page_count INTEGER NOT NULL DEFAULT 0,
+              current_page INTEGER NOT NULL DEFAULT 1,
+              chapter_progress REAL NOT NULL DEFAULT 0.0,
+              last_read_at INTEGER,
+              custom_cover_path TEXT,
+              author TEXT,
+              synopsis TEXT,
+              genre TEXT,
+              published_year INTEGER,
+              rating REAL,
+              ratings_count INTEGER,
+              is_favorite INTEGER NOT NULL DEFAULT 0,
+              is_hidden INTEGER NOT NULL DEFAULT 0,
+              shelf_ids_json TEXT,
+              updated_at INTEGER NOT NULL
+            )
+          ''');
+        }
       },
     );
     return _database!;
@@ -203,6 +258,44 @@ class AppDatabase {
           'last_read_at DESC, title COLLATE NOCASE ASC',
     );
     return rows.map(Book.fromMap).toList(growable: false);
+  }
+
+  Future<void> upsertBook(Book book) async {
+    final db = await database;
+    final existing = await db.query(
+      _booksTable,
+      columns: <String>['id'],
+      where: 'path = ?',
+      whereArgs: <Object?>[book.path],
+      limit: 1,
+    );
+    final map = book.toMap()..remove('id');
+    if (existing.isEmpty) {
+      await db.insert(_booksTable, map, conflictAlgorithm: ConflictAlgorithm.replace);
+    } else {
+      await db.update(
+        _booksTable,
+        map,
+        where: 'path = ?',
+        whereArgs: <Object?>[book.path],
+      );
+    }
+  }
+
+  Future<void> deleteBookByPath(String path) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete(
+        _booksTable,
+        where: 'path = ?',
+        whereArgs: <Object?>[path],
+      );
+      await txn.delete(
+        _shelfBooksTable,
+        where: 'book_path = ?',
+        whereArgs: <Object?>[path],
+      );
+    });
   }
 
   /// Sincroniza os arquivos encontrados em uma única transação, preservando
@@ -227,6 +320,11 @@ class AppDatabase {
         final existingPath = row['path'] as String;
         existingPaths.add(existingPath);
 
+        // Livros sincronizados/baixados do Google Drive ficam fora das pastas locais.
+        if (existingPath.replaceAll('\\', '/').contains('/drive_books/')) {
+          continue;
+        }
+
         if (!scannedPathSet.contains(existingPath)) {
           if (scannedAllStorage || _belongsToAnyRoot(existingPath, activeRoots)) {
             pathsToRemove.add(existingPath);
@@ -243,6 +341,9 @@ class AppDatabase {
       if (!scannedAllStorage && activeRoots.isNotEmpty) {
         for (final row in existingRows) {
           final existingPath = row['path'] as String;
+          if (existingPath.replaceAll('\\', '/').contains('/drive_books/')) {
+            continue;
+          }
           if (!_belongsToAnyRoot(existingPath, activeRoots) &&
               !pathsToRemove.contains(existingPath)) {
             pathsToRemove.add(existingPath);
@@ -251,6 +352,37 @@ class AppDatabase {
       }
 
       final batch = txn.batch();
+      final now = DateTime.now().millisecondsSinceEpoch;
+
+      if (pathsToRemove.isNotEmpty) {
+        final fullRemovedRows = await txn.query(
+          _booksTable,
+          where:
+              'path IN (${List<String>.filled(pathsToRemove.length, '?').join(',')})',
+          whereArgs: pathsToRemove,
+        );
+        final shelfMembershipRows = await txn.query(
+          _shelfBooksTable,
+          where:
+              'book_path IN (${List<String>.filled(pathsToRemove.length, '?').join(',')})',
+          whereArgs: pathsToRemove,
+        );
+        final shelvesByPath = <String, List<int>>{};
+        for (final row in shelfMembershipRows) {
+          final path = row['book_path'] as String;
+          final shelfId = (row['shelf_id'] as num).toInt();
+          shelvesByPath.putIfAbsent(path, () => <int>[]).add(shelfId);
+        }
+        for (final row in fullRemovedRows) {
+          final path = row['path'] as String;
+          _snapshotBookRowToHistory(
+            batch: batch,
+            row: row,
+            shelfIds: shelvesByPath[path] ?? const <int>[],
+            now: now,
+          );
+        }
+      }
 
       for (final path in pathsToRemove) {
         batch.delete(
@@ -265,6 +397,35 @@ class AppDatabase {
         );
       }
 
+      final existingShelfRows = await txn.query(
+        _shelvesTable,
+        columns: <String>['id'],
+      );
+      final validShelfIds = existingShelfRows
+          .map((r) => (r['id'] as num).toInt())
+          .toSet();
+
+      final missingFingerprints = scannedFiles
+          .where((f) => !existingPaths.contains(f.path) && f.fingerprint != null)
+          .map((f) => f.fingerprint!)
+          .toSet()
+          .toList(growable: false);
+      final historyByFingerprint = <String, Map<String, Object?>>{};
+      if (missingFingerprints.isNotEmpty) {
+        final historyRows = await txn.query(
+          _bookHistoryTable,
+          where:
+              'fingerprint IN (${List<String>.filled(missingFingerprints.length, '?').join(',')})',
+          whereArgs: missingFingerprints,
+        );
+        for (final row in historyRows) {
+          final fp = row['fingerprint'] as String?;
+          if (fp != null && fp.isNotEmpty) {
+            historyByFingerprint[fp] = row;
+          }
+        }
+      }
+
       for (final file in scannedFiles) {
         if (existingPaths.contains(file.path)) {
           batch.update(
@@ -273,29 +434,256 @@ class AppDatabase {
               'folder_path': file.folderPath,
               'file_size': file.fileSize,
               'modified_at': file.modifiedAt,
+              if (file.fingerprint != null)
+                'file_fingerprint': file.fingerprint,
             },
             where: 'path = ?',
             whereArgs: <Object?>[file.path],
           );
         } else {
-          batch.insert(
-            _booksTable,
-            <String, Object?>{
-              'path': file.path,
-              'title': file.title,
-              'folder_path': file.folderPath,
-              'file_size': file.fileSize,
-              'modified_at': file.modifiedAt,
-              'page_count': 0,
-              'current_page': 1,
-              'is_favorite': 0,
-            },
-            conflictAlgorithm: ConflictAlgorithm.ignore,
-          );
+          final history = file.fingerprint != null
+              ? historyByFingerprint[file.fingerprint!]
+              : null;
+          if (history != null) {
+            batch.insert(
+              _booksTable,
+              <String, Object?>{
+                'path': file.path,
+                'title': (history['title'] as String?) ?? file.title,
+                'folder_path': file.folderPath,
+                'file_size': file.fileSize,
+                'modified_at': file.modifiedAt,
+                'page_count': (history['page_count'] as num?)?.toInt() ?? 0,
+                'current_page': (history['current_page'] as num?)?.toInt() ?? 1,
+                'chapter_progress':
+                    (history['chapter_progress'] as num?)?.toDouble() ?? 0.0,
+                'last_read_at': (history['last_read_at'] as num?)?.toInt(),
+                'custom_cover_path': history['custom_cover_path'] as String?,
+                'author': history['author'] as String?,
+                'synopsis': history['synopsis'] as String?,
+                'genre': history['genre'] as String?,
+                'published_year':
+                    (history['published_year'] as num?)?.toInt(),
+                'rating': (history['rating'] as num?)?.toDouble(),
+                'ratings_count':
+                    (history['ratings_count'] as num?)?.toInt(),
+                'is_favorite':
+                    (history['is_favorite'] as num?)?.toInt() ?? 0,
+                'is_hidden': (history['is_hidden'] as num?)?.toInt() ?? 0,
+                'file_fingerprint': file.fingerprint,
+              },
+              conflictAlgorithm: ConflictAlgorithm.ignore,
+            );
+            final rawShelfJson = history['shelf_ids_json'] as String?;
+            if (rawShelfJson != null && rawShelfJson.isNotEmpty) {
+              try {
+                final decoded = jsonDecode(rawShelfJson);
+                if (decoded is List) {
+                  for (final idVal in decoded) {
+                    final shelfId = (idVal as num).toInt();
+                    if (validShelfIds.contains(shelfId)) {
+                      batch.insert(
+                        _shelfBooksTable,
+                        <String, Object?>{
+                          'shelf_id': shelfId,
+                          'book_path': file.path,
+                          'added_at': now,
+                        },
+                        conflictAlgorithm: ConflictAlgorithm.ignore,
+                      );
+                    }
+                  }
+                }
+              } catch (_) {
+              }
+            }
+          } else {
+            batch.insert(
+              _booksTable,
+              <String, Object?>{
+                'path': file.path,
+                'title': file.title,
+                'folder_path': file.folderPath,
+                'file_size': file.fileSize,
+                'modified_at': file.modifiedAt,
+                'page_count': 0,
+                'current_page': 1,
+                'is_favorite': 0,
+                'is_hidden': 0,
+                'file_fingerprint': file.fingerprint,
+              },
+              conflictAlgorithm: ConflictAlgorithm.ignore,
+            );
+          }
         }
       }
 
       await batch.commit(noResult: true);
+    });
+  }
+
+  void _snapshotBookRowToHistory({
+    required Batch batch,
+    required Map<String, Object?> row,
+    required List<int> shelfIds,
+    required int now,
+  }) {
+    final fingerprint = (row['file_fingerprint'] as String?)?.trim();
+    if (fingerprint == null || fingerprint.isEmpty) return;
+
+    final hasData = row['last_read_at'] != null ||
+        ((row['current_page'] as num?)?.toInt() ?? 1) > 1 ||
+        ((row['is_favorite'] as num?)?.toInt() ?? 0) == 1 ||
+        ((row['is_hidden'] as num?)?.toInt() ?? 0) == 1 ||
+        (row['author'] as String?)?.isNotEmpty == true ||
+        (row['synopsis'] as String?)?.isNotEmpty == true ||
+        (row['genre'] as String?)?.isNotEmpty == true ||
+        row['published_year'] != null ||
+        row['rating'] != null ||
+        (row['custom_cover_path'] as String?)?.isNotEmpty == true ||
+        shelfIds.isNotEmpty;
+
+    if (!hasData) return;
+
+    batch.insert(
+      _bookHistoryTable,
+      <String, Object?>{
+        'fingerprint': fingerprint,
+        'title': row['title'] as String? ?? '',
+        'page_count': (row['page_count'] as num?)?.toInt() ?? 0,
+        'current_page': (row['current_page'] as num?)?.toInt() ?? 1,
+        'chapter_progress':
+            (row['chapter_progress'] as num?)?.toDouble() ?? 0.0,
+        'last_read_at': (row['last_read_at'] as num?)?.toInt(),
+        'custom_cover_path': row['custom_cover_path'] as String?,
+        'author': row['author'] as String?,
+        'synopsis': row['synopsis'] as String?,
+        'genre': row['genre'] as String?,
+        'published_year': (row['published_year'] as num?)?.toInt(),
+        'rating': (row['rating'] as num?)?.toDouble(),
+        'ratings_count': (row['ratings_count'] as num?)?.toInt(),
+        'is_favorite': (row['is_favorite'] as num?)?.toInt() ?? 0,
+        'is_hidden': (row['is_hidden'] as num?)?.toInt() ?? 0,
+        'shelf_ids_json': jsonEncode(shelfIds),
+        'updated_at': now,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> setBookHidden({
+    required String path,
+    required bool isHidden,
+  }) async {
+    final db = await database;
+    final hiddenVal = isHidden ? 1 : 0;
+    await db.transaction((txn) async {
+      await txn.update(
+        _booksTable,
+        <String, Object?>{'is_hidden': hiddenVal},
+        where: 'path = ?',
+        whereArgs: <Object?>[path],
+      );
+      final rows = await txn.query(
+        _booksTable,
+        columns: <String>['file_fingerprint'],
+        where: 'path = ?',
+        whereArgs: <Object?>[path],
+        limit: 1,
+      );
+      final fp = rows.isNotEmpty ? rows.first['file_fingerprint'] as String? : null;
+      if (fp != null && fp.isNotEmpty) {
+        await txn.update(
+          _bookHistoryTable,
+          <String, Object?>{'is_hidden': hiddenVal},
+          where: 'fingerprint = ?',
+          whereArgs: <Object?>[fp],
+        );
+      }
+    });
+  }
+
+  Future<void> restoreAllHiddenBooks() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.update(
+        _booksTable,
+        <String, Object?>{'is_hidden': 0},
+        where: 'is_hidden = 1',
+      );
+      await txn.update(
+        _bookHistoryTable,
+        <String, Object?>{'is_hidden': 0},
+        where: 'is_hidden = 1',
+      );
+    });
+  }
+
+  Future<void> deleteBookAndForgetHistory(String path) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        _booksTable,
+        columns: <String>['file_fingerprint'],
+        where: 'path = ?',
+        whereArgs: <Object?>[path],
+        limit: 1,
+      );
+      final fp = rows.isNotEmpty ? rows.first['file_fingerprint'] as String? : null;
+      await txn.delete(
+        _booksTable,
+        where: 'path = ?',
+        whereArgs: <Object?>[path],
+      );
+      await txn.delete(
+        _shelfBooksTable,
+        where: 'book_path = ?',
+        whereArgs: <Object?>[path],
+      );
+      if (fp != null && fp.isNotEmpty) {
+        await txn.delete(
+          _bookHistoryTable,
+          where: 'fingerprint = ?',
+          whereArgs: <Object?>[fp],
+        );
+      }
+    });
+  }
+
+  Future<void> clearLibraryKeepHistory() async {
+    final db = await database;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await db.transaction((txn) async {
+      final allRows = await txn.query(_booksTable);
+      final membershipRows = await txn.query(_shelfBooksTable);
+      final shelvesByPath = <String, List<int>>{};
+      for (final row in membershipRows) {
+        final path = row['book_path'] as String;
+        final shelfId = (row['shelf_id'] as num).toInt();
+        shelvesByPath.putIfAbsent(path, () => <int>[]).add(shelfId);
+      }
+      final batch = txn.batch();
+      for (final row in allRows) {
+        final path = row['path'] as String;
+        _snapshotBookRowToHistory(
+          batch: batch,
+          row: row,
+          shelfIds: shelvesByPath[path] ?? const <int>[],
+          now: now,
+        );
+      }
+      batch.delete(_booksTable);
+      batch.delete(_shelfBooksTable);
+      await batch.commit(noResult: true);
+    });
+  }
+
+  Future<void> resetAllLibraryData() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete(_booksTable);
+      await txn.delete(_shelfBooksTable);
+      await txn.delete(_bookHistoryTable);
     });
   }
 

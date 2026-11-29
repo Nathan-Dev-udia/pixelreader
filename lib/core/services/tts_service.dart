@@ -2,8 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'edge_tts_client.dart';
+import 'piper_voice_manager.dart';
 import 'tts_text_chunker.dart';
 
 /// Estado atual do reprodutor de voz em segundo plano.
@@ -67,6 +71,7 @@ class TtsPlaybackState {
     this.rate = 1.0,
     this.pitch = 1.0,
     this.voiceName,
+    this.engine = 'system',
     this.errorMessage,
   });
 
@@ -82,6 +87,7 @@ class TtsPlaybackState {
   final double rate;
   final double pitch;
   final String? voiceName;
+  final String engine;
   final String? errorMessage;
 
   bool get isPlaying =>
@@ -112,9 +118,66 @@ class TtsPlaybackState {
       rate: rawRate.clamp(0.5, 2.0),
       pitch: rawPitch.clamp(0.7, 1.4),
       voiceName: (rawVoice == null || rawVoice.isEmpty) ? null : rawVoice,
+      engine: _normalizeEngine(map['engine'] as String?),
       errorMessage: map['errorMessage'] as String?,
     );
   }
+
+  static String _normalizeEngine(String? raw) {
+    return switch (raw?.trim()) {
+      'edge' => 'edge',
+      'piper' => 'piper',
+      _ => 'system',
+    };
+  }
+}
+
+const Map<String, String> _knownFriendlyVoiceLabels = <String, String>{
+  'pt-br-x-afs-local': 'Google Brasil • Feminina 1 (Padrão)',
+  'pt-br-x-afs-network': 'Google Brasil • Feminina 1 (Online)',
+  'pt-br-x-ptd-local': 'Google Brasil • Masculina',
+  'pt-br-x-ptd-network': 'Google Brasil • Masculina (Online)',
+  'pt-br-x-pte-local': 'Google Brasil • Feminina 2',
+  'pt-br-x-pte-network': 'Google Brasil • Feminina 2 (Online)',
+  'pt-br-x-ptc-local': 'Google Brasil • Voz 4',
+  'pt-br-x-ptb-local': 'Google Brasil • Voz 5',
+};
+
+/// Remove aliases duplicados `*-language` quando houver vozes reais no mesmo idioma.
+List<TtsVoiceInfo> filterDeduplicatedSystemVoices(List<TtsVoiceInfo> voices) {
+  final localesWithConcrete = <String>{};
+  for (final voice in voices) {
+    if (!voice.name.toLowerCase().endsWith('-language')) {
+      localesWithConcrete.add(voice.locale.toLowerCase());
+    }
+  }
+  return voices
+      .where(
+        (voice) =>
+            !(voice.name.toLowerCase().endsWith('-language') &&
+                localesWithConcrete.contains(voice.locale.toLowerCase())),
+      )
+      .toList(growable: false);
+}
+
+/// Formata códigos internos do Android TTS (ex.: `pt-br-x-ptd-local`) para
+/// nomes amigáveis em português.
+String formatFriendlySystemVoiceName(TtsVoiceInfo voice) {
+  final lower = voice.name.trim().toLowerCase();
+  final known = _knownFriendlyVoiceLabels[lower];
+  if (known != null) return known;
+
+  final xMatch = RegExp(
+    r'^[a-z]{2,3}-[a-z]{2}-x-([a-z0-9]+)-(local|network)$',
+    caseSensitive: false,
+  ).firstMatch(lower);
+  if (xMatch != null) {
+    final code = xMatch.group(1)!.toUpperCase();
+    final isNet = xMatch.group(2)!.toLowerCase() == 'network' || voice.isNetwork;
+    return 'Voz do Sistema ($code)${isNet ? ' • Online' : ''}';
+  }
+
+  return voice.displayLabel;
 }
 
 /// Bridge Flutter para o serviço nativo em primeiro plano de leitura por voz.
@@ -131,6 +194,7 @@ class TtsService extends ChangeNotifier {
   TtsPlaybackState _state = const TtsPlaybackState();
   StreamSubscription<dynamic>? _eventsSubscription;
   bool _eventsInitialized = false;
+  final Set<String> _inFlightSynthKeys = <String>{};
 
   TtsPlaybackState get state => _state;
 
@@ -142,6 +206,14 @@ class TtsService extends ChangeNotifier {
         (dynamic event) {
           if (event is Map<Object?, Object?>) {
             _updateState(TtsPlaybackState.fromMap(event));
+            final synthReq = event['synthesizeRequest'];
+            if (synthReq is Map<Object?, Object?>) {
+              unawaited(_processSynthRequest(synthReq));
+            }
+            final prefetchReq = event['prefetchRequest'];
+            if (prefetchReq is Map<Object?, Object?>) {
+              unawaited(_processSynthRequest(prefetchReq));
+            }
           }
         },
         onError: (Object _) {},
@@ -150,6 +222,100 @@ class TtsService extends ChangeNotifier {
       // Ambientes sem canal nativo (ex.: testes) seguem com estado local.
     }
     unawaited(syncState());
+  }
+
+  Future<void> _processSynthRequest(Map<Object?, Object?> rawReq) async {
+    final requestId = (rawReq['requestId'] as num?)?.toInt() ?? 0;
+    final generation = (rawReq['generation'] as num?)?.toInt() ?? 0;
+    final chunkIndex = (rawReq['chunkIndex'] as num?)?.toInt() ?? -1;
+    final text = (rawReq['text'] as String? ?? '').trim();
+    final engine = (rawReq['engine'] as String? ?? 'system').trim();
+    final voiceName = (rawReq['voiceName'] as String?)?.trim();
+    final rate = ((rawReq['rate'] as num?)?.toDouble() ?? 1.0).clamp(0.5, 2.0);
+    final pitch =
+        ((rawReq['pitch'] as num?)?.toDouble() ?? 1.0).clamp(0.7, 1.4);
+
+    if (chunkIndex < 0 || text.isEmpty || engine == 'system') return;
+
+    final dedupeKey = '${generation}_$chunkIndex';
+    if (_inFlightSynthKeys.contains(dedupeKey)) return;
+    _inFlightSynthKeys.add(dedupeKey);
+
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final ext = engine == 'edge' ? 'mp3' : 'wav';
+      final outputPath = p.join(
+        tempDir.path,
+        'tts_audio',
+        'g${generation}_c$chunkIndex.$ext',
+      );
+
+      final resolvedVoice = (voiceName == null || voiceName.isEmpty)
+          ? (engine == 'edge'
+              ? kEdgeTtsVoices.first.id
+              : kPiperVoiceCatalog.first.id)
+          : voiceName;
+
+      String generatedPath;
+      if (engine == 'edge') {
+        generatedPath = await EdgeTtsClient.synthesizeToMp3(
+          text: text,
+          voiceId: resolvedVoice,
+          rate: rate,
+          pitch: pitch,
+          outputPath: outputPath,
+        );
+      } else {
+        generatedPath = await PiperVoiceManager.instance.synthesizeToWav(
+          modelId: resolvedVoice,
+          text: text,
+          rate: rate,
+          outputPath: outputPath,
+        );
+      }
+
+      await _deliverPreparedAudio(
+        requestId: requestId,
+        generation: generation,
+        chunkIndex: chunkIndex,
+        filePath: generatedPath,
+      );
+    } catch (error) {
+      final cleanError = '$error'.replaceFirst('Exception: ', '');
+      await _deliverPreparedAudio(
+        requestId: requestId,
+        generation: generation,
+        chunkIndex: chunkIndex,
+        errorMessage: cleanError,
+      );
+    } finally {
+      _inFlightSynthKeys.remove(dedupeKey);
+    }
+  }
+
+  Future<void> _deliverPreparedAudio({
+    required int requestId,
+    required int generation,
+    required int chunkIndex,
+    String? filePath,
+    String? errorMessage,
+  }) async {
+    try {
+      await _methodChannel.invokeMethod<bool>(
+        'deliverPreparedAudio',
+        <String, dynamic>{
+          'requestId': requestId,
+          'generation': generation,
+          'chunkIndex': chunkIndex,
+          'filePath': filePath,
+          'errorMessage': errorMessage,
+        },
+      );
+    } on MissingPluginException {
+      // Ignorado fora do Android.
+    } on PlatformException {
+      // Ignorado.
+    }
   }
 
   Future<void> syncState() async {
@@ -174,10 +340,14 @@ class TtsService extends ChangeNotifier {
     required double rate,
     required double pitch,
     String? voiceName,
+    String engine = 'system',
   }) async {
     if (chunks.isEmpty) return false;
     ensureListening();
     await _requestNotificationPermissionIfNeeded();
+    _inFlightSynthKeys.clear();
+
+    final normalizedEngine = TtsPlaybackState._normalizeEngine(engine);
 
     _updateState(
       TtsPlaybackState(
@@ -193,6 +363,7 @@ class TtsService extends ChangeNotifier {
         rate: rate.clamp(0.5, 2.0),
         pitch: pitch.clamp(0.7, 1.4),
         voiceName: voiceName,
+        engine: normalizedEngine,
       ),
     );
 
@@ -206,6 +377,7 @@ class TtsService extends ChangeNotifier {
         'rate': rate.clamp(0.5, 2.0),
         'pitch': pitch.clamp(0.7, 1.4),
         'voiceName': voiceName,
+        'engine': normalizedEngine,
       });
       return true;
     } on MissingPluginException {
@@ -300,15 +472,36 @@ class TtsService extends ChangeNotifier {
     }
   }
 
+  Future<void> setEngineAndVoice({
+    required String engine,
+    required String? voiceName,
+  }) async {
+    _inFlightSynthKeys.clear();
+    try {
+      await _methodChannel.invokeMethod<bool>(
+        'setEngineAndVoice',
+        <String, dynamic>{
+          'engine': TtsPlaybackState._normalizeEngine(engine),
+          'voiceName': voiceName,
+        },
+      );
+    } on MissingPluginException {
+      // Ignorado.
+    } on PlatformException {
+      // Ignorado.
+    }
+  }
+
   Future<List<TtsVoiceInfo>> getVoices() async {
     try {
       final result = await _methodChannel.invokeMethod<List<dynamic>>('getVoices');
       if (result == null) return const <TtsVoiceInfo>[];
-      return result
+      final parsed = result
           .whereType<Map<Object?, Object?>>()
           .map(TtsVoiceInfo.fromMap)
           .where((voice) => voice.name.isNotEmpty)
           .toList(growable: false);
+      return filterDeduplicatedSystemVoices(parsed);
     } on MissingPluginException {
       return const <TtsVoiceInfo>[];
     } on PlatformException {

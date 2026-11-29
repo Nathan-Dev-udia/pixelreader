@@ -4,6 +4,7 @@ import '../../controllers/library_controller.dart';
 import '../../controllers/settings_controller.dart';
 import '../../core/services/app_update_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../models/book.dart';
 import '../folders/folders_screen.dart';
 import '../update/app_update_dialog.dart';
 
@@ -29,14 +30,104 @@ class SettingsScreen extends StatelessWidget {
     return count == 1 ? '1 pasta selecionada' : '$count pastas selecionadas';
   }
 
+  String _hiddenBooksSummary(List<Book> hiddenBooks) {
+    if (hiddenBooks.isEmpty) {
+      return 'Nenhum livro oculto da biblioteca';
+    }
+    if (hiddenBooks.length == 1) {
+      return '1 livro oculto (toque para restaurar)';
+    }
+    return '${hiddenBooks.length} livros ocultos (toque para restaurar)';
+  }
+
+  Future<void> _openHiddenBooksSheet(BuildContext context) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) =>
+          _HiddenBooksSheet(libraryController: libraryController),
+    );
+  }
+
+  Future<void> _confirmResetKeepProgress(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Limpar biblioteca?'),
+        content: const Text(
+          'A lista atual de livros e as pastas selecionadas serão limpas para que você escolha exatamente quais pastas deseja ler.\n\nSeu progresso de leitura, metadados, capas personalizadas, favoritos e prateleiras ficam preservados e voltam automaticamente quando o arquivo aparecer em uma pasta selecionada.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Limpar biblioteca'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    await libraryController.resetLibraryKeepProgress();
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Biblioteca limpa! Escolha suas pastas em Pastas de leitura.',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _confirmResetCompletely(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Resetar tudo?'),
+        content: const Text(
+          'Isso removerá todos os livros indexados, pastas selecionadas, progresso de leitura, metadados buscados e histórico salvo. Os arquivos originais do telefone não serão apagados.',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Resetar tudo'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    await libraryController.resetLibraryCompletely();
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Biblioteca e progresso resetados.')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
     return AnimatedBuilder(
-      animation: settingsController,
+      animation: Listenable.merge(<Listenable>[
+        settingsController,
+        libraryController,
+      ]),
       builder: (context, _) {
+        final hiddenBooks = libraryController.hiddenBooks;
         return Scaffold(
           appBar: AppBar(title: const Text('Ajustes')),
           body: ListView(
@@ -68,6 +159,19 @@ class SettingsScreen extends StatelessWidget {
                       ),
                     );
                   },
+                ),
+              ),
+              const SizedBox(height: 8),
+              Card(
+                child: ListTile(
+                  leading: Icon(
+                    Icons.visibility_off_outlined,
+                    color: colorScheme.primary,
+                  ),
+                  title: const Text('Livros ocultos'),
+                  subtitle: Text(_hiddenBooksSummary(hiddenBooks)),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => _openHiddenBooksSheet(context),
                 ),
               ),
               const SizedBox(height: 16),
@@ -188,6 +292,37 @@ class SettingsScreen extends StatelessWidget {
                       );
                     }
                   },
+                ),
+              ),
+              const SizedBox(height: 8),
+              Card(
+                child: ListTile(
+                  leading: Icon(
+                    Icons.restart_alt_rounded,
+                    color: colorScheme.primary,
+                  ),
+                  title: const Text('Limpar biblioteca (manter progresso)'),
+                  subtitle: const Text(
+                    'Limpa a lista e pastas selecionadas preservando onde parou, metadados e prateleiras quando os arquivos voltarem.',
+                  ),
+                  onTap: () => _confirmResetKeepProgress(context),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Card(
+                child: ListTile(
+                  leading: Icon(
+                    Icons.delete_sweep_outlined,
+                    color: colorScheme.error,
+                  ),
+                  title: Text(
+                    'Resetar biblioteca (apagar progresso)',
+                    style: TextStyle(color: colorScheme.error),
+                  ),
+                  subtitle: const Text(
+                    'Apaga indexação, progresso de leitura e metadados salvos no aplicativo.',
+                  ),
+                  onTap: () => _confirmResetCompletely(context),
                 ),
               ),
               const SizedBox(height: 16),
@@ -313,6 +448,138 @@ class _AboutAndUpdateCardState extends State<_AboutAndUpdateCard> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _HiddenBooksSheet extends StatelessWidget {
+  const _HiddenBooksSheet({
+    required this.libraryController,
+  });
+
+  final LibraryController libraryController;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: libraryController,
+      builder: (context, _) {
+        final theme = Theme.of(context);
+        final colorScheme = theme.colorScheme;
+        final hiddenBooks = libraryController.hiddenBooks;
+
+        return SafeArea(
+          top: false,
+          child: DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.55,
+            minChildSize: 0.35,
+            maxChildSize: 0.88,
+            builder: (context, scrollController) {
+              return Column(
+                children: <Widget>[
+                  const SizedBox(height: 8),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                'Livros ocultos',
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontFamily: 'serif',
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                hiddenBooks.isEmpty
+                                    ? 'Nenhum livro oculto no momento'
+                                    : '${hiddenBooks.length} ${hiddenBooks.length == 1 ? 'item oculto' : 'itens ocultos'}',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (hiddenBooks.isNotEmpty)
+                          TextButton.icon(
+                            onPressed: () =>
+                                libraryController.restoreAllHiddenBooks(),
+                            icon: const Icon(Icons.visibility_outlined, size: 18),
+                            label: const Text('Restaurar todos'),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: hiddenBooks.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(
+                                'Quando você ocultar um PDF ou EPUB da biblioteca, ele aparecerá aqui para ser restaurado a qualquer momento.',
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          )
+                        : ListView.separated(
+                            controller: scrollController,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            itemCount: hiddenBooks.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 4),
+                            itemBuilder: (context, index) {
+                              final book = hiddenBooks[index];
+                              return Card(
+                                elevation: 0,
+                                color: colorScheme.surfaceContainerLow,
+                                child: ListTile(
+                                  leading: Icon(
+                                    book.format == BookFormat.epub
+                                        ? Icons.menu_book_outlined
+                                        : Icons.picture_as_pdf_outlined,
+                                    color: colorScheme.primary,
+                                  ),
+                                  title: Text(
+                                    book.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  subtitle: Text(
+                                    '${book.folderName} • ${book.formatLabel} • ${book.formattedSize}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  trailing: FilledButton.tonal(
+                                    onPressed: () => libraryController
+                                        .restoreHiddenBook(book),
+                                    child: const Text('Restaurar'),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              );
+            },
+          ),
+        );
+      },
     );
   }
 }

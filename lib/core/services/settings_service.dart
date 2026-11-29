@@ -23,6 +23,7 @@ class SettingsService {
   static const _keyTtsRate = 'tts_rate';
   static const _keyTtsPitch = 'tts_pitch';
   static const _keyTtsVoiceName = 'tts_voice_name';
+  static const _keyTtsEngine = 'tts_engine';
 
   final SharedPreferences _prefs;
 
@@ -151,5 +152,19 @@ class SettingsService {
       return _prefs.remove(_keyTtsVoiceName);
     }
     return _prefs.setString(_keyTtsVoiceName, normalized);
+  }
+
+  String getTtsEngine() {
+    final value = (_prefs.getString(_keyTtsEngine) ?? 'system').trim();
+    if (value == 'edge' || value == 'piper' || value == 'system') {
+      return value;
+    }
+    return 'system';
+  }
+
+  Future<void> setTtsEngine(String value) {
+    final normalized =
+        (value == 'edge' || value == 'piper') ? value : 'system';
+    return _prefs.setString(_keyTtsEngine, normalized);
   }
 }

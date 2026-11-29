@@ -80,6 +80,7 @@ class MainActivity : FlutterActivity() {
                 val rate = (call.argument<Number>("rate")?.toFloat()) ?: 1.0f
                 val pitch = (call.argument<Number>("pitch")?.toFloat()) ?: 1.0f
                 val voiceName = call.argument<String>("voiceName")
+                val engine = call.argument<String>("engine") ?: "system"
                 TtsPlaybackService.startQueue(
                     context = applicationContext,
                     bookPath = bookPath,
@@ -90,6 +91,7 @@ class MainActivity : FlutterActivity() {
                     rate = rate,
                     pitch = pitch,
                     voiceName = voiceName,
+                    engine = engine,
                 )
                 result.success(true)
             }
@@ -133,6 +135,27 @@ class MainActivity : FlutterActivity() {
             "setVoice" -> {
                 val voiceName = call.argument<String>("voiceName")
                 TtsPlaybackService.updateVoice(voiceName)
+                result.success(true)
+            }
+            "setEngineAndVoice" -> {
+                val engine = call.argument<String>("engine") ?: "system"
+                val voiceName = call.argument<String>("voiceName")
+                TtsPlaybackService.updateEngineAndVoice(engine, voiceName)
+                result.success(true)
+            }
+            "deliverPreparedAudio" -> {
+                val requestId = (call.argument<Number>("requestId")?.toLong()) ?: 0L
+                val generation = (call.argument<Number>("generation")?.toLong()) ?: 0L
+                val chunkIndex = (call.argument<Number>("chunkIndex")?.toInt()) ?: -1
+                val filePath = call.argument<String>("filePath")
+                val errorMessage = call.argument<String>("errorMessage")
+                TtsPlaybackService.deliverPreparedAudio(
+                    requestId = requestId,
+                    generation = generation,
+                    chunkIndex = chunkIndex,
+                    filePath = filePath,
+                    errorMessage = errorMessage,
+                )
                 result.success(true)
             }
             "getVoices" -> {

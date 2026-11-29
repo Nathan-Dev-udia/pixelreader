@@ -311,6 +311,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
       rate: widget.settingsController.ttsRate,
       pitch: widget.settingsController.ttsPitch,
       voiceName: widget.settingsController.ttsVoiceName,
+      engine: widget.settingsController.ttsEngine,
     );
 
     if (started && allChunks.length > batchSize) {

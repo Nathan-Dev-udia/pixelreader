@@ -1,8 +1,12 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 
 import '../core/database/app_database.dart';
 import '../core/services/book_metadata_service.dart';
 import '../core/services/cover_service.dart';
+import '../core/services/google_drive_service.dart';
 import '../core/services/permission_service.dart';
 import '../core/services/storage_scanner.dart';
 import '../models/book.dart';
@@ -27,13 +31,16 @@ class LibraryController extends ChangeNotifier {
     required SettingsController settings,
     AppDatabase? database,
     CoverService? coverService,
+    GoogleDriveService? driveService,
   })  : _settings = settings,
         _database = database ?? AppDatabase.instance,
-        _coverService = coverService ?? CoverService.instance;
+        _coverService = coverService ?? CoverService.instance,
+        _driveService = driveService ?? GoogleDriveService.instance;
 
   final SettingsController _settings;
   final AppDatabase _database;
   final CoverService _coverService;
+  final GoogleDriveService _driveService;
 
   List<Book> _allBooks = const <Book>[];
   List<Shelf> _shelves = const <Shelf>[];
@@ -49,7 +56,10 @@ class LibraryController extends ChangeNotifier {
   bool _hasPermission = true;
   String? _lastError;
 
-  List<Book> get allBooks => _allBooks;
+  List<Book> get allBooks =>
+      _allBooks.where((book) => !book.isHidden).toList(growable: false);
+  List<Book> get hiddenBooks =>
+      _allBooks.where((book) => book.isHidden).toList(growable: false);
   List<Shelf> get shelves => _shelves;
   List<WishlistItem> get wishlistItems => _wishlistItems;
   List<WishlistFolder> get wishlistFolders => _wishlistFolders;
@@ -96,7 +106,7 @@ class LibraryController extends ChangeNotifier {
     final paths = _shelfBookPaths[shelfId];
     if (paths == null || paths.isEmpty) return const <Book>[];
     return _allBooks
-        .where((book) => paths.contains(book.path))
+        .where((book) => !book.isHidden && paths.contains(book.path))
         .toList(growable: false);
   }
 
@@ -113,7 +123,9 @@ class LibraryController extends ChangeNotifier {
   int bookCountInShelf(int shelfId) {
     final paths = _shelfBookPaths[shelfId];
     if (paths == null || paths.isEmpty) return 0;
-    return _allBooks.where((book) => paths.contains(book.path)).length;
+    return _allBooks
+        .where((book) => !book.isHidden && paths.contains(book.path))
+        .length;
   }
 
   Book? findBookByPath(String path) {
@@ -134,7 +146,7 @@ class LibraryController extends ChangeNotifier {
   Book? get continueReadingBook {
     Book? latest;
     for (final book in _allBooks) {
-      if (book.lastReadAt == null) continue;
+      if (book.isHidden || book.lastReadAt == null) continue;
       if (latest == null || book.lastReadAt! > latest.lastReadAt!) {
         latest = book;
       }
@@ -145,7 +157,7 @@ class LibraryController extends ChangeNotifier {
   /// Livros já abertos ordenados do mais recente para o mais antigo.
   List<Book> get recentlyOpenedBooks {
     final opened = _allBooks
-        .where((book) => book.lastReadAt != null)
+        .where((book) => !book.isHidden && book.lastReadAt != null)
         .toList(growable: true);
     opened.sort((a, b) => b.lastReadAt!.compareTo(a.lastReadAt!));
     return opened;
@@ -155,6 +167,7 @@ class LibraryController extends ChangeNotifier {
   List<Book> get visibleBooks {
     final query = _searchQuery.trim().toLowerCase();
     final filtered = _allBooks.where((book) {
+      if (book.isHidden) return false;
       if (_favoritesOnly && !book.isFavorite) return false;
       if (query.isEmpty) return true;
       return book.title.toLowerCase().contains(query) ||
@@ -306,6 +319,45 @@ class LibraryController extends ChangeNotifier {
       lastReadAt: now,
       chapterProgress: safeProgress,
     );
+
+    if (GoogleDriveService.extractDriveFileIdFromPath(path) != null) {
+      final updated = _findBookByPath(path);
+      if (updated != null) {
+        unawaited(_driveService.syncFromLocalBook(updated));
+      }
+    }
+  }
+
+  Book? _findBookByPath(String path) {
+    for (final book in _allBooks) {
+      if (book.path == path) return book;
+    }
+    return null;
+  }
+
+  Future<Book> registerDriveBook(Book book) async {
+    await _database.upsertBook(book);
+    final idx = _allBooks.indexWhere((b) => b.path == book.path);
+    if (idx >= 0) {
+      final updatedList = List<Book>.from(_allBooks);
+      updatedList[idx] = book;
+      _allBooks = updatedList;
+    } else {
+      _allBooks = <Book>[book, ..._allBooks];
+    }
+    notifyListeners();
+    return book;
+  }
+
+  Future<void> removeBookByPath(String path) async {
+    _allBooks =
+        _allBooks.where((book) => book.path != path).toList(growable: false);
+    _shelfBookPaths = <int, Set<String>>{
+      for (final entry in _shelfBookPaths.entries)
+        entry.key: Set<String>.from(entry.value)..remove(path),
+    };
+    notifyListeners();
+    await _database.deleteBookByPath(path);
   }
 
   Future<void> updateCoverPath({
@@ -353,6 +405,7 @@ class LibraryController extends ChangeNotifier {
     int? publishedYear,
     double? rating,
     int? ratingsCount,
+    String? coverUrl,
   }) async {
     _allBooks = _allBooks.map((book) {
       if (book.path != path) return book;
@@ -378,6 +431,13 @@ class LibraryController extends ChangeNotifier {
       rating: rating,
       ratingsCount: ratingsCount,
     );
+
+    if (GoogleDriveService.extractDriveFileIdFromPath(path) != null) {
+      final updated = _findBookByPath(path);
+      if (updated != null) {
+        unawaited(_driveService.syncFromLocalBook(updated, coverUrl: coverUrl));
+      }
+    }
   }
 
   Future<void> clearBookMetadata({
@@ -397,6 +457,19 @@ class LibraryController extends ChangeNotifier {
       path: path,
       defaultTitle: defaultTitle,
     );
+
+    if (GoogleDriveService.extractDriveFileIdFromPath(path) != null) {
+      final updated = _findBookByPath(path);
+      if (updated != null) {
+        unawaited(
+          _driveService.syncFromLocalBook(
+            updated,
+            clearMetadata: true,
+            clearCoverUrl: true,
+          ),
+        );
+      }
+    }
   }
 
   Future<Shelf?> createShelf(String name) async {
@@ -489,6 +562,13 @@ class LibraryController extends ChangeNotifier {
     notifyListeners();
 
     await _database.toggleFavorite(path: book.path, isFavorite: nextValue);
+
+    if (GoogleDriveService.extractDriveFileIdFromPath(book.path) != null) {
+      final updated = _findBookByPath(book.path);
+      if (updated != null) {
+        unawaited(_driveService.syncFromLocalBook(updated));
+      }
+    }
   }
 
   Future<void> clearCoverCache() async {
@@ -497,6 +577,90 @@ class LibraryController extends ChangeNotifier {
     _allBooks = _allBooks
         .map((book) => book.copyWith(clearCoverPath: true))
         .toList(growable: false);
+    notifyListeners();
+  }
+
+  Future<void> hideBook(Book book) async {
+    await _setBookHidden(book, isHidden: true);
+  }
+
+  Future<void> restoreHiddenBook(Book book) async {
+    await _setBookHidden(book, isHidden: false);
+  }
+
+  Future<void> _setBookHidden(Book book, {required bool isHidden}) async {
+    _allBooks = _allBooks
+        .map(
+          (item) => item.path == book.path
+              ? item.copyWith(isHidden: isHidden)
+              : item,
+        )
+        .toList(growable: false);
+    notifyListeners();
+    await _database.setBookHidden(path: book.path, isHidden: isHidden);
+  }
+
+  Future<void> restoreAllHiddenBooks() async {
+    _allBooks = _allBooks
+        .map(
+          (item) => item.isHidden ? item.copyWith(isHidden: false) : item,
+        )
+        .toList(growable: false);
+    notifyListeners();
+    await _database.restoreAllHiddenBooks();
+  }
+
+  /// Apaga o arquivo físico do aparelho e remove registro + histórico local.
+  Future<String?> deleteBookFromDevice(Book book) async {
+    try {
+      final file = File(book.path);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } on FileSystemException catch (error) {
+      return 'Não foi possível apagar o arquivo: ${error.message}';
+    }
+
+    final customCover = book.customCoverPath;
+    if (customCover != null && customCover.isNotEmpty) {
+      try {
+        final coverFile = File(customCover);
+        if (await coverFile.exists()) {
+          await coverFile.delete();
+        }
+      } catch (_) {
+      }
+    }
+
+    _allBooks = _allBooks
+        .where((item) => item.path != book.path)
+        .toList(growable: false);
+    _shelfBookPaths = <int, Set<String>>{
+      for (final entry in _shelfBookPaths.entries)
+        entry.key: Set<String>.from(entry.value)..remove(book.path),
+    };
+    notifyListeners();
+    await _database.deleteBookAndForgetHistory(book.path);
+    return null;
+  }
+
+  /// Limpa a biblioteca e as pastas selecionadas preservando progresso,
+  /// metadados, favoritos e prateleiras no histórico por assinatura do arquivo.
+  Future<void> resetLibraryKeepProgress() async {
+    await _database.clearLibraryKeepHistory();
+    await _settings.clearAllSources();
+    _allBooks = const <Book>[];
+    _shelfBookPaths = <int, Set<String>>{};
+    notifyListeners();
+  }
+
+  /// Reseta completamente a biblioteca, histórico, progresso e capas em cache.
+  Future<void> resetLibraryCompletely() async {
+    await _database.resetAllLibraryData();
+    await _settings.clearAllSources();
+    await _coverService.clearCache();
+    _allBooks = const <Book>[];
+    _shelfBookPaths = <int, Set<String>>{};
     notifyListeners();
   }
 

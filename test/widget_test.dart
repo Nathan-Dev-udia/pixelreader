@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -13,7 +14,11 @@ import 'package:pixelreader/controllers/library_controller.dart';
 import 'package:pixelreader/controllers/settings_controller.dart';
 import 'package:pixelreader/core/services/app_update_service.dart';
 import 'package:pixelreader/core/services/book_metadata_service.dart';
+import 'package:pixelreader/core/services/edge_tts_client.dart';
 import 'package:pixelreader/core/services/epub_parser.dart';
+import 'package:pixelreader/core/services/file_fingerprint.dart';
+import 'package:pixelreader/core/services/google_drive_service.dart';
+import 'package:pixelreader/core/services/piper_voice_manager.dart';
 import 'package:pixelreader/core/services/settings_service.dart';
 import 'package:pixelreader/core/services/tts_service.dart';
 import 'package:pixelreader/core/services/tts_text_chunker.dart';
@@ -27,6 +32,7 @@ import 'package:pixelreader/features/reader/reader_screen.dart';
 import 'package:pixelreader/features/reader/widgets/reader_orientation_sheet.dart';
 import 'package:pixelreader/features/update/app_update_dialog.dart';
 import 'package:pixelreader/models/book.dart';
+import 'package:pixelreader/models/drive_item.dart';
 import 'package:pixelreader/models/reader_typography.dart';
 import 'package:pixelreader/models/shelf.dart';
 import 'package:pixelreader/models/wishlist_item.dart';
@@ -61,6 +67,7 @@ class _MemoryLibraryController extends LibraryController {
     int? publishedYear,
     double? rating,
     int? ratingsCount,
+    String? coverUrl,
   }) async {}
 
   @override
@@ -1303,6 +1310,373 @@ void main() {
       await reloaded.setTtsVoiceName(null);
       final cleared = SettingsController(await SettingsService.create());
       expect(cleared.ttsVoiceName, isNull);
+    });
+  });
+
+  group('Google Drive Sync', () {
+    test('DriveItem parses folder, pdf, epub and unsupported types', () {
+      final folder = DriveItem.fromApiJson(<String, dynamic>{
+        'id': 'fld_1',
+        'name': 'Fantasia',
+        'mimeType': DriveItem.folderMimeType,
+        'parents': <String>['root'],
+      });
+      final epub = DriveItem.fromApiJson(<String, dynamic>{
+        'id': 'file_epub',
+        'name': 'Duna.epub',
+        'mimeType': 'application/epub+zip',
+        'size': '2097152',
+      });
+      final pdf = DriveItem.fromApiJson(<String, dynamic>{
+        'id': 'file_pdf',
+        'name': 'O Hobbit.PDF',
+        'mimeType': 'application/octet-stream',
+        'size': 512000,
+      });
+      final doc = DriveItem.fromApiJson(<String, dynamic>{
+        'id': 'file_doc',
+        'name': 'Notas.docx',
+        'mimeType': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+
+      expect(folder.isFolder, isTrue);
+      expect(folder.isSupportedBook, isFalse);
+
+      expect(epub.isEpub, isTrue);
+      expect(epub.isSupportedBook, isTrue);
+      expect(epub.formatLabel, 'EPUB');
+      expect(epub.displayTitle, 'Duna');
+      expect(epub.formattedSize, '2.0 MB');
+
+      expect(pdf.isPdf, isTrue);
+      expect(pdf.isSupportedBook, isTrue);
+      expect(pdf.formatLabel, 'PDF');
+      expect(pdf.displayTitle, 'O Hobbit');
+      expect(pdf.formattedSize, '500 KB');
+
+      expect(doc.isSupportedBook, isFalse);
+    });
+
+    test('DriveBookSyncEntry merges newer timestamps and preserves metadata', () {
+      const older = DriveBookSyncEntry(
+        fileId: 'abc',
+        fileName: 'duna.epub',
+        title: 'Duna',
+        author: 'Frank Herbert',
+        synopsis: 'Em Arrakis...',
+        currentPage: 2,
+        pageCount: 20,
+        updatedAt: 1000,
+      );
+      const newer = DriveBookSyncEntry(
+        fileId: 'abc',
+        fileName: 'duna.epub',
+        title: 'Duna',
+        currentPage: 5,
+        pageCount: 20,
+        isFavorite: true,
+        updatedAt: 2000,
+      );
+
+      final merged = older.mergeWith(newer);
+      expect(merged.currentPage, 5);
+      expect(merged.isFavorite, isTrue);
+      expect(merged.author, 'Frank Herbert');
+      expect(merged.synopsis, 'Em Arrakis...');
+      expect(merged.updatedAt, 2000);
+    });
+
+    test('GoogleDriveService extracts fileId, lists folders and syncs appDataFolder', () async {
+      expect(
+        GoogleDriveService.extractDriveFileIdFromPath(
+          '/data/user/0/com.example.pixelreader/files/drive_books/1AbC_99.epub',
+        ),
+        '1AbC_99',
+      );
+      expect(
+        GoogleDriveService.extractDriveFileIdFromPath(
+          '/storage/emulated/0/Books/local.pdf',
+        ),
+        isNull,
+      );
+
+      final tempDir = Directory.systemTemp.createTempSync('pixelreader_drive_test_');
+      addTearDown(() {
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+
+      String? uploadedSyncBody;
+      var syncCreatedOnServer = false;
+
+      final mockClient = MockClient((request) async {
+        final uri = request.url;
+        if (request.method == 'GET' &&
+            uri.path == '/drive/v3/files' &&
+            uri.queryParameters['spaces'] == 'drive') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'files': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'id': 'f_epub',
+                  'name': 'Fundacao.epub',
+                  'mimeType': 'application/epub+zip',
+                  'size': '1048576',
+                },
+                <String, dynamic>{
+                  'id': 'dir_scifi',
+                  'name': 'Ficcao',
+                  'mimeType': DriveItem.folderMimeType,
+                },
+                <String, dynamic>{
+                  'id': 'ignored_img',
+                  'name': 'foto.png',
+                  'mimeType': 'image/png',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+
+        if (request.method == 'GET' &&
+            uri.path == '/drive/v3/files' &&
+            uri.queryParameters['spaces'] == 'appDataFolder') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'files': syncCreatedOnServer
+                  ? <Map<String, dynamic>>[
+                      <String, dynamic>{'id': 'sync_1', 'name': 'pixelreader_sync.json'},
+                    ]
+                  : <Map<String, dynamic>>[],
+            }),
+            200,
+          );
+        }
+
+        if (request.method == 'GET' && uri.path == '/drive/v3/files/sync_1') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'version': 1,
+              'books': <String, dynamic>{
+                'f_epub': const DriveBookSyncEntry(
+                  fileId: 'f_epub',
+                  fileName: 'Fundacao.epub',
+                  title: 'Fundação',
+                  author: 'Isaac Asimov',
+                  currentPage: 3,
+                  pageCount: 15,
+                  updatedAt: 500,
+                ).toJson(),
+              },
+            }),
+            200,
+          );
+        }
+
+        if (request.method == 'POST' && uri.path == '/upload/drive/v3/files') {
+          syncCreatedOnServer = true;
+          uploadedSyncBody = request.body;
+          return http.Response(
+            jsonEncode(<String, dynamic>{'id': 'sync_1'}),
+            200,
+          );
+        }
+
+        if (request.method == 'PATCH' &&
+            uri.path == '/upload/drive/v3/files/sync_1') {
+          uploadedSyncBody = request.body;
+          return http.Response(
+            jsonEncode(<String, dynamic>{'id': 'sync_1'}),
+            200,
+          );
+        }
+
+        return http.Response('Not found: ${request.method} $uri', 404);
+      });
+
+      final service = GoogleDriveService.forTesting(
+        httpClient: mockClient,
+        authHeadersProvider: () async => <String, String>{
+          'Authorization': 'Bearer test-token',
+        },
+        baseDir: tempDir,
+      );
+
+      final items = await service.listFolder('root');
+      expect(items.length, 2);
+      expect(items.first.isFolder, isTrue);
+      expect(items.first.name, 'Ficcao');
+      expect(items.last.isEpub, isTrue);
+      expect(items.last.id, 'f_epub');
+
+      syncCreatedOnServer = true;
+      await service.pullSyncMetadata();
+      final pulled = service.entryForFileId('f_epub');
+      expect(pulled, isNotNull);
+      expect(pulled!.title, 'Fundação');
+      expect(pulled.author, 'Isaac Asimov');
+      expect(pulled.currentPage, 3);
+
+      await service.upsertSyncEntry(
+        pulled.copyWith(currentPage: 7, updatedAt: 9000),
+        syncImmediately: true,
+      );
+      expect(uploadedSyncBody, isNotNull);
+      expect(uploadedSyncBody!, contains('"currentPage":7'));
+      expect(service.entryForFileId('f_epub')?.currentPage, 7);
+    });
+  });
+
+  group('Multi-engine TTS & Voice Organization', () {
+    test('EdgeTtsClient.generateSecMsGecV2 matches deterministic v2 hex format', () {
+      final tokenA = EdgeTtsClient.generateSecMsGecV2(unixTimestamp: 1700000000);
+      final tokenB = EdgeTtsClient.generateSecMsGecV2(unixTimestamp: 1700000000);
+      final tokenDifferentWindow = EdgeTtsClient.generateSecMsGecV2(
+        unixTimestamp: 1700000600,
+      );
+
+      expect(tokenA, tokenB);
+      expect(tokenA, isNot(tokenDifferentWindow));
+      expect(
+        RegExp(r'^[0-9A-F]{16}-[0-9A-F]{64}$').hasMatch(tokenA),
+        isTrue,
+      );
+    });
+
+    test('filterDeduplicatedSystemVoices drops *-language aliases and formats friendly labels', () {
+      const voices = <TtsVoiceInfo>[
+        TtsVoiceInfo(
+          name: 'pt-BR-language',
+          locale: 'pt-BR',
+          displayLabel: 'português (Brasil) • pt-BR-language',
+        ),
+        TtsVoiceInfo(
+          name: 'pt-br-x-afs-local',
+          locale: 'pt-BR',
+          displayLabel: 'português (Brasil) • pt-br-x-afs-local',
+        ),
+        TtsVoiceInfo(
+          name: 'pt-br-x-ptd-local',
+          locale: 'pt-BR',
+          displayLabel: 'português (Brasil) • pt-br-x-ptd-local',
+        ),
+        TtsVoiceInfo(
+          name: 'en-au-language',
+          locale: 'en-AU',
+          displayLabel: 'inglês (Austrália) • en-au-language',
+        ),
+      ];
+
+      final deduplicated = filterDeduplicatedSystemVoices(voices);
+      expect(deduplicated.length, 3);
+      expect(
+        deduplicated.any((v) => v.name == 'pt-BR-language'),
+        isFalse,
+      );
+      expect(
+        deduplicated.any((v) => v.name == 'en-au-language'),
+        isTrue,
+      );
+      expect(
+        formatFriendlySystemVoiceName(deduplicated[0]),
+        'Google Brasil • Feminina 1 (Padrão)',
+      );
+      expect(
+        formatFriendlySystemVoiceName(deduplicated[1]),
+        'Google Brasil • Masculina',
+      );
+    });
+
+    test('SettingsController persists ttsEngine across system, edge, and piper', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final controller = SettingsController(await SettingsService.create());
+      expect(controller.ttsEngine, 'system');
+
+      await controller.setTtsEngine('edge');
+      expect(controller.ttsEngine, 'edge');
+      var reloaded = SettingsController(await SettingsService.create());
+      expect(reloaded.ttsEngine, 'edge');
+
+      await reloaded.setTtsEngine('piper');
+      reloaded = SettingsController(await SettingsService.create());
+      expect(reloaded.ttsEngine, 'piper');
+    });
+
+    test('Edge and Piper voice catalogs include grouped pt-BR voices', () {
+      final edgePtBr = kEdgeTtsVoices
+          .where((v) => v.languageGroup == TtsLanguageGroup.ptBr)
+          .toList();
+      final piperPtBr = kPiperVoiceCatalog
+          .where((v) => v.languageGroup == TtsLanguageGroup.ptBr)
+          .toList();
+
+      expect(edgePtBr.any((v) => v.id == 'pt-BR-FranciscaNeural'), isTrue);
+      expect(edgePtBr.any((v) => v.id == 'pt-BR-AntonioNeural'), isTrue);
+      expect(
+        piperPtBr.any((v) => v.id == 'vits-piper-pt_BR-faber-medium'),
+        isTrue,
+      );
+    });
+  });
+
+  group('Library Management & Fingerprinting', () {
+    test('computeFileFingerprintSync matches identical moved content and detects edits', () {
+      final dir = Directory.systemTemp.createTempSync('pixelreader_fp_test_');
+      addTearDown(() {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+
+      final payload = List<int>.generate(90000, (i) => (i * 17 + 3) % 256);
+      final fileA = File('${dir.path}/pasta_a/livro.pdf')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(payload);
+      final fileB = File('${dir.path}/pasta_b/mesmo_livro_renomeado.pdf')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(payload);
+
+      final modifiedPayload = List<int>.from(payload)
+        ..[payload.length - 10] = (payload[payload.length - 10] + 1) % 256;
+      final fileC = File('${dir.path}/pasta_b/modificado.pdf')
+        ..writeAsBytesSync(modifiedPayload);
+
+      final fpA = computeFileFingerprintSync(fileA);
+      final fpB = computeFileFingerprintSync(fileB);
+      final fpC = computeFileFingerprintSync(fileC);
+
+      expect(fpA, isNotNull);
+      expect(fpA, fpB);
+      expect(fpC, isNotNull);
+      expect(fpC, isNot(fpA));
+    });
+
+    test('Book map serialization preserves isHidden and fingerprint', () {
+      const book = Book(
+        path: '/storage/emulated/0/Docs/manual.pdf',
+        title: 'Manual',
+        folderPath: '/storage/emulated/0/Docs',
+        fileSize: 4096,
+        modifiedAt: 1700000000000,
+        isHidden: true,
+        fingerprint: '1000_abcd1234ef567890',
+      );
+
+      final restored = Book.fromMap(book.toMap());
+      expect(restored.isHidden, isTrue);
+      expect(restored.fingerprint, '1000_abcd1234ef567890');
+    });
+
+    test('SettingsController.clearAllSources resets folders and scanAllStorage', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final controller = SettingsController(await SettingsService.create());
+      await controller.addWatchedFolder('/storage/emulated/0/Books');
+      await controller.setScanAllStorage(true);
+
+      expect(controller.hasSourcesConfigured, isTrue);
+
+      await controller.clearAllSources();
+      expect(controller.watchedFolders, isEmpty);
+      expect(controller.scanAllStorage, isFalse);
+      expect(controller.hasSourcesConfigured, isFalse);
     });
   });
 }

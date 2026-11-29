@@ -13,6 +13,7 @@ import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -29,6 +30,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import io.flutter.plugin.common.EventChannel
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
@@ -71,6 +73,10 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         private var rate: Float = 1.0f
         private var pitch: Float = 1.0f
         private var voiceName: String? = null
+        private var ttsEngine: String = "system"
+        private var queueGeneration: Long = 0L
+        private val preparedAudioFiles = mutableMapOf<Int, String>()
+        private val audioRequestCounter = AtomicLong(0L)
 
         fun currentStateMap(): Map<String, Any?> = synchronized(stateLock) {
             val chunk = queue.getOrNull(currentIndex)
@@ -87,12 +93,18 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
                 "rate" to rate.toDouble(),
                 "pitch" to pitch.toDouble(),
                 "voiceName" to voiceName,
+                "engine" to ttsEngine,
                 "errorMessage" to errorMessage,
             )
         }
 
-        fun emitCurrentState() {
-            val snapshot = currentStateMap()
+        fun emitCurrentState(extras: Map<String, Any?>? = null) {
+            val base = currentStateMap()
+            val snapshot = if (extras == null || extras.isEmpty()) {
+                base
+            } else {
+                base + extras
+            }
             mainHandler.post {
                 eventSink?.success(snapshot)
             }
@@ -108,8 +120,10 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
             rate: Float,
             pitch: Float,
             voiceName: String?,
+            engine: String = "system",
         ) {
             if (chunks.isEmpty()) return
+            activeInstance?.stopActiveEnginesOnly()
             synchronized(stateLock) {
                 this.bookPath = bookPath
                 this.bookTitle = bookTitle.ifBlank { "PixelReader" }
@@ -123,6 +137,9 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
                 this.rate = rate.coerceIn(0.5f, 2.0f)
                 this.pitch = pitch.coerceIn(0.7f, 1.4f)
                 this.voiceName = voiceName?.takeIf { it.isNotBlank() }
+                this.ttsEngine = normalizeEngine(engine)
+                queueGeneration += 1L
+                clearPreparedFilesLocked()
             }
             emitCurrentState()
 
@@ -130,6 +147,24 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
                 action = ACTION_START
             }
             ContextCompat.startForegroundService(context.applicationContext, intent)
+        }
+
+        private fun normalizeEngine(raw: String?): String {
+            return when (raw?.trim()) {
+                "edge" -> "edge"
+                "piper" -> "piper"
+                else -> "system"
+            }
+        }
+
+        private fun clearPreparedFilesLocked() {
+            for (path in preparedAudioFiles.values) {
+                try {
+                    File(path).delete()
+                } catch (_: Throwable) {
+                }
+            }
+            preparedAudioFiles.clear()
         }
 
         fun appendChunks(bookPath: String?, chunks: List<TtsChunk>) {
@@ -184,6 +219,10 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
             val clamped = newRate.coerceIn(0.5f, 2.0f)
             synchronized(stateLock) {
                 rate = clamped
+                if (ttsEngine != "system") {
+                    queueGeneration += 1L
+                    clearPreparedFilesLocked()
+                }
             }
             activeInstance?.applyTtsParametersAndRespeakIfPlaying()
             emitCurrentState()
@@ -193,6 +232,10 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
             val clamped = newPitch.coerceIn(0.7f, 1.4f)
             synchronized(stateLock) {
                 pitch = clamped
+                if (ttsEngine != "system") {
+                    queueGeneration += 1L
+                    clearPreparedFilesLocked()
+                }
             }
             activeInstance?.applyTtsParametersAndRespeakIfPlaying()
             emitCurrentState()
@@ -202,9 +245,49 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
             val normalized = newVoiceName?.takeIf { it.isNotBlank() }
             synchronized(stateLock) {
                 voiceName = normalized
+                if (ttsEngine != "system") {
+                    queueGeneration += 1L
+                    clearPreparedFilesLocked()
+                }
             }
             activeInstance?.applyTtsParametersAndRespeakIfPlaying()
             emitCurrentState()
+        }
+
+        fun updateEngineAndVoice(newEngine: String, newVoiceName: String?) {
+            val normalizedEngine = normalizeEngine(newEngine)
+            val normalizedVoice = newVoiceName?.takeIf { it.isNotBlank() }
+            activeInstance?.stopActiveEnginesOnly()
+            synchronized(stateLock) {
+                ttsEngine = normalizedEngine
+                voiceName = normalizedVoice
+                queueGeneration += 1L
+                clearPreparedFilesLocked()
+            }
+            val instance = activeInstance
+            if (instance != null) {
+                instance.restartIfActive()
+            } else {
+                emitCurrentState()
+            }
+        }
+
+        fun deliverPreparedAudio(
+            requestId: Long,
+            generation: Long,
+            chunkIndex: Int,
+            filePath: String?,
+            errorMessage: String?,
+        ) {
+            mainHandler.post {
+                activeInstance?.handlePreparedAudioInternal(
+                    requestId = requestId,
+                    generation = generation,
+                    chunkIndex = chunkIndex,
+                    filePath = filePath,
+                    errorMessage = errorMessage,
+                )
+            }
         }
 
         fun listInstalledVoices(
@@ -240,11 +323,23 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
                 null
             } ?: return emptyList()
 
-            return voices
-                .asSequence()
+            val filtered = voices
                 .filter { voice ->
                     !voice.isNetworkConnectionRequired ||
                         voice.locale.language.equals("pt", ignoreCase = true)
+                }
+
+            val localesWithConcreteVoice = filtered
+                .filter { !it.name.endsWith("-language", ignoreCase = true) }
+                .map { it.locale.toLanguageTag().lowercase(Locale.ROOT) }
+                .toSet()
+
+            return filtered
+                .asSequence()
+                .filter { voice ->
+                    val tag = voice.locale.toLanguageTag().lowercase(Locale.ROOT)
+                    !(voice.name.endsWith("-language", ignoreCase = true) &&
+                        localesWithConcreteVoice.contains(tag))
                 }
                 .map { voice ->
                     val localeTag = voice.locale.toLanguageTag()
@@ -284,6 +379,8 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
     }
 
     private var tts: TextToSpeech? = null
+    private var mediaPlayer: MediaPlayer? = null
+    private var pausedMediaPlayerChunk: Int? = null
     private var ttsReady: Boolean = false
     private var pendingSpeakOnInit: Boolean = false
     private var isForegroundActive: Boolean = false
@@ -414,6 +511,7 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         }
 
         try {
+            releaseMediaPlayer()
             tts?.stop()
             tts?.shutdown()
         } catch (_: Throwable) {
@@ -494,7 +592,10 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
 
         if (pendingSpeakOnInit) {
             pendingSpeakOnInit = false
-            speakCurrentChunk()
+            val isSystemEngine = synchronized(stateLock) { ttsEngine == "system" }
+            if (isSystemEngine) {
+                speakCurrentChunk()
+            }
         }
     }
 
@@ -515,11 +616,14 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun beginPlaybackFromCurrentState() {
-        if (synchronized(stateLock) { queue.isEmpty() }) {
+        val (hasQueue, isSystem) = synchronized(stateLock) {
+            queue.isNotEmpty() to (ttsEngine == "system")
+        }
+        if (!hasQueue) {
             stopPlaybackInternal()
             return
         }
-        if (!ttsReady) {
+        if (isSystem && !ttsReady) {
             pendingSpeakOnInit = true
             synchronized(stateLock) {
                 status = "loading"
@@ -533,17 +637,23 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun speakCurrentChunk() {
-        val engine = tts
-        if (engine == null || !ttsReady) {
-            pendingSpeakOnInit = true
-            return
-        }
-
-        val chunk = synchronized(stateLock) {
-            queue.getOrNull(currentIndex)
+        val (chunk, currentEngine, idx) = synchronized(stateLock) {
+            Triple(queue.getOrNull(currentIndex), ttsEngine, currentIndex)
         }
         if (chunk == null) {
             stopPlaybackInternal()
+            return
+        }
+
+        if (currentEngine != "system") {
+            speakAudioEngineChunk(idx)
+            return
+        }
+
+        releaseMediaPlayer()
+        val engine = tts
+        if (engine == null || !ttsReady) {
+            pendingSpeakOnInit = true
             return
         }
 
@@ -556,7 +666,7 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         acquireWakeLock()
 
         val token = utteranceCounter.incrementAndGet()
-        val utteranceId = "chunk_${currentIndex}_$token"
+        val utteranceId = "chunk_${idx}_$token"
         activeUtteranceId = utteranceId
 
         synchronized(stateLock) {
@@ -578,6 +688,227 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         )
         if (speakResult == TextToSpeech.ERROR) {
             handleUtteranceError(utteranceId)
+        }
+    }
+
+    private fun speakAudioEngineChunk(chunkIndex: Int) {
+        if (!requestAudioFocus()) {
+            pauseInternal()
+            return
+        }
+        acquireWakeLock()
+
+        val cachedPath = synchronized(stateLock) {
+            preparedAudioFiles[chunkIndex]
+        }
+        if (cachedPath != null && File(cachedPath).exists()) {
+            playPreparedFile(chunkIndex, cachedPath)
+            maybeEmitPrefetchRequest(chunkIndex + 1)
+            return
+        }
+
+        releaseMediaPlayer()
+        val synthReq = synchronized(stateLock) {
+            status = "loading"
+            errorMessage = null
+            buildSynthRequestLocked(chunkIndex)
+        }
+        updateMediaSessionAndNotification()
+        if (synthReq != null) {
+            emitCurrentState(mapOf("synthesizeRequest" to synthReq))
+        } else {
+            emitCurrentState()
+        }
+    }
+
+    private fun maybeEmitPrefetchRequest(nextIndex: Int) {
+        val req = synchronized(stateLock) {
+            if (ttsEngine == "system") return
+            if (nextIndex < 0 || nextIndex >= queue.size) return
+            if (preparedAudioFiles.containsKey(nextIndex)) return
+            buildSynthRequestLocked(nextIndex)
+        }
+        if (req != null) {
+            emitCurrentState(mapOf("prefetchRequest" to req))
+        }
+    }
+
+    private fun buildSynthRequestLocked(targetIndex: Int): Map<String, Any?>? {
+        val chunk = queue.getOrNull(targetIndex) ?: return null
+        val reqId = audioRequestCounter.incrementAndGet()
+        return mapOf(
+            "requestId" to reqId,
+            "generation" to queueGeneration,
+            "chunkIndex" to targetIndex,
+            "text" to chunk.text,
+            "engine" to ttsEngine,
+            "voiceName" to voiceName,
+            "rate" to rate.toDouble(),
+            "pitch" to pitch.toDouble(),
+        )
+    }
+
+    private fun handlePreparedAudioInternal(
+        requestId: Long,
+        generation: Long,
+        chunkIndex: Int,
+        filePath: String?,
+        errorMessage: String?,
+    ) {
+        val (matchesGen, activeEngine, idx, currentStatus) = synchronized(stateLock) {
+            listOf(
+                generation == queueGeneration,
+                ttsEngine,
+                currentIndex,
+                status,
+            )
+        }
+        if (matchesGen != true || activeEngine == "system") return
+
+        if (!errorMessage.isNullOrBlank()) {
+            if (chunkIndex == idx) {
+                releaseMediaPlayer()
+                releaseWakeLock()
+                abandonAudioFocus()
+                synchronized(stateLock) {
+                    status = "error"
+                    TtsPlaybackService.errorMessage = errorMessage
+                }
+                updateMediaSessionAndNotification()
+                emitCurrentState()
+            }
+            return
+        }
+
+        if (filePath.isNullOrBlank() || !File(filePath).exists()) {
+            if (chunkIndex == idx) {
+                releaseMediaPlayer()
+                releaseWakeLock()
+                abandonAudioFocus()
+                synchronized(stateLock) {
+                    status = "error"
+                    TtsPlaybackService.errorMessage =
+                        "Arquivo de áudio gerado não encontrado."
+                }
+                updateMediaSessionAndNotification()
+                emitCurrentState()
+            }
+            return
+        }
+
+        synchronized(stateLock) {
+            preparedAudioFiles[chunkIndex] = filePath
+        }
+
+        if (chunkIndex == idx && (currentStatus == "loading" || currentStatus == "playing")) {
+            playPreparedFile(chunkIndex, filePath)
+            maybeEmitPrefetchRequest(chunkIndex + 1)
+        }
+    }
+
+    private fun playPreparedFile(chunkIndex: Int, filePath: String) {
+        releaseMediaPlayer()
+        try {
+            val player = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build(),
+                )
+                setDataSource(filePath)
+                setOnCompletionListener {
+                    mainHandler.post {
+                        val isStillThisChunk = synchronized(stateLock) {
+                            status == "playing" && currentIndex == chunkIndex && ttsEngine != "system"
+                        }
+                        if (isStillThisChunk) {
+                            advanceAfterUtteranceDone()
+                        }
+                    }
+                }
+                setOnErrorListener { _, _, _ ->
+                    mainHandler.post {
+                        val isStillThisChunk = synchronized(stateLock) {
+                            currentIndex == chunkIndex && ttsEngine != "system"
+                        }
+                        if (isStillThisChunk) {
+                            releaseMediaPlayer()
+                            releaseWakeLock()
+                            abandonAudioFocus()
+                            synchronized(stateLock) {
+                                status = "error"
+                                errorMessage = "Falha ao reproduzir áudio sintetizado."
+                            }
+                            updateMediaSessionAndNotification()
+                            emitCurrentState()
+                        }
+                    }
+                    true
+                }
+                prepare()
+                start()
+            }
+            mediaPlayer = player
+            pausedMediaPlayerChunk = null
+            synchronized(stateLock) {
+                status = "playing"
+                errorMessage = null
+            }
+            updateMediaSessionAndNotification()
+            emitCurrentState()
+        } catch (t: Throwable) {
+            releaseMediaPlayer()
+            releaseWakeLock()
+            abandonAudioFocus()
+            synchronized(stateLock) {
+                status = "error"
+                errorMessage = t.message ?: "Erro ao iniciar reprodução de áudio."
+            }
+            updateMediaSessionAndNotification()
+            emitCurrentState()
+        }
+    }
+
+    private fun releaseMediaPlayer() {
+        pausedMediaPlayerChunk = null
+        val player = mediaPlayer ?: return
+        mediaPlayer = null
+        try {
+            if (player.isPlaying) {
+                player.stop()
+            }
+        } catch (_: Throwable) {
+        }
+        try {
+            player.reset()
+        } catch (_: Throwable) {
+        }
+        try {
+            player.release()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun stopActiveEnginesOnly() {
+        activeUtteranceId = null
+        pendingSpeakOnInit = false
+        try {
+            tts?.stop()
+        } catch (_: Throwable) {
+        }
+        releaseMediaPlayer()
+    }
+
+    private fun restartIfActive() {
+        val shouldRestart = synchronized(stateLock) {
+            queue.isNotEmpty() && (status == "playing" || status == "loading")
+        }
+        if (shouldRestart) {
+            speakCurrentChunk()
+        } else {
+            updateMediaSessionAndNotification()
+            emitCurrentState()
         }
     }
 
@@ -609,6 +940,18 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
             tts?.stop()
         } catch (_: Throwable) {
         }
+        val currentIdx = synchronized(stateLock) { currentIndex }
+        val player = mediaPlayer
+        if (player != null) {
+            try {
+                if (player.isPlaying) {
+                    player.pause()
+                    pausedMediaPlayerChunk = currentIdx
+                }
+            } catch (_: Throwable) {
+                releaseMediaPlayer()
+            }
+        }
         releaseWakeLock()
         abandonAudioFocus()
 
@@ -624,12 +967,34 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun resumeInternal() {
-        val canResume = synchronized(stateLock) { queue.isNotEmpty() }
-        if (!canResume) {
+        val (hasQueue, isSystem, idx) = synchronized(stateLock) {
+            Triple(queue.isNotEmpty(), ttsEngine == "system", currentIndex)
+        }
+        if (!hasQueue) {
             stopPlaybackInternal()
             return
         }
-        if (!ttsReady) {
+        if (!isSystem && pausedMediaPlayerChunk == idx && mediaPlayer != null) {
+            if (!requestAudioFocus()) {
+                pauseInternal()
+                return
+            }
+            acquireWakeLock()
+            try {
+                mediaPlayer?.start()
+                pausedMediaPlayerChunk = null
+                synchronized(stateLock) {
+                    status = "playing"
+                    errorMessage = null
+                }
+                updateMediaSessionAndNotification()
+                emitCurrentState()
+                return
+            } catch (_: Throwable) {
+                releaseMediaPlayer()
+            }
+        }
+        if (isSystem && !ttsReady) {
             pendingSpeakOnInit = true
             synchronized(stateLock) {
                 status = "loading"
@@ -659,6 +1024,7 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         if (shouldSpeak) {
             speakCurrentChunk()
         } else {
+            releaseMediaPlayer()
             updateMediaSessionAndNotification()
             emitCurrentState()
         }
@@ -681,18 +1047,14 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         if (shouldSpeak) {
             speakCurrentChunk()
         } else {
+            releaseMediaPlayer()
             updateMediaSessionAndNotification()
             emitCurrentState()
         }
     }
 
     private fun stopPlaybackInternal(preserveError: Boolean = false) {
-        activeUtteranceId = null
-        pendingSpeakOnInit = false
-        try {
-            tts?.stop()
-        } catch (_: Throwable) {
-        }
+        stopActiveEnginesOnly()
         releaseWakeLock()
         abandonAudioFocus()
 
@@ -700,6 +1062,8 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
             queue.clear()
             currentIndex = 0
             bookPath = null
+            queueGeneration += 1L
+            clearPreparedFilesLocked()
             if (!preserveError) {
                 status = "idle"
                 errorMessage = null
@@ -730,8 +1094,10 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         if (engine != null && ttsReady) {
             applyTtsSettings(engine)
         }
-        val isPlaying = synchronized(stateLock) { status == "playing" }
-        if (isPlaying) {
+        val shouldRestart = synchronized(stateLock) {
+            status == "playing" || (ttsEngine != "system" && status == "loading")
+        }
+        if (shouldRestart) {
             speakCurrentChunk()
         }
     }

@@ -140,6 +140,29 @@ class _LibraryScreenState extends State<LibraryScreen>
                 ),
                 onTap: () => Navigator.of(context).pop('favorite'),
               ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.visibility_off_outlined),
+                title: const Text('Ocultar da biblioteca'),
+                subtitle: const Text(
+                  'Mantém o arquivo no aparelho; restaurável em Ajustes',
+                ),
+                onTap: () => Navigator.of(context).pop('hide'),
+              ),
+              ListTile(
+                leading: Icon(
+                  Icons.delete_forever_outlined,
+                  color: theme.colorScheme.error,
+                ),
+                title: Text(
+                  'Excluir do aparelho',
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+                subtitle: const Text(
+                  'Apaga o arquivo do armazenamento do telefone',
+                ),
+                onTap: () => Navigator.of(context).pop('delete_device'),
+              ),
               const SizedBox(height: 8),
             ],
           ),
@@ -161,6 +184,18 @@ class _LibraryScreenState extends State<LibraryScreen>
         );
       case 'favorite':
         await widget.libraryController.toggleFavorite(book);
+      case 'hide':
+        await hideBookWithUndo(
+          context,
+          book: book,
+          libraryController: widget.libraryController,
+        );
+      case 'delete_device':
+        await confirmAndDeleteBookFromDevice(
+          context,
+          book: book,
+          libraryController: widget.libraryController,
+        );
     }
   }
 

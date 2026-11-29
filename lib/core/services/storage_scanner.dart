@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import 'file_fingerprint.dart';
+
 /// Metadados leves retornados pelo scanner em isolate separado.
 class ScannedPdf {
   const ScannedPdf({
@@ -11,6 +13,7 @@ class ScannedPdf {
     required this.folderPath,
     required this.fileSize,
     required this.modifiedAt,
+    this.fingerprint,
   });
 
   final String path;
@@ -18,6 +21,7 @@ class ScannedPdf {
   final String folderPath;
   final int fileSize;
   final int modifiedAt;
+  final String? fingerprint;
 }
 
 class _ScanRequest {
@@ -116,6 +120,7 @@ void _walkDirectory({
             folderPath: p.dirname(path),
             fileSize: stat.size,
             modifiedAt: stat.modified.millisecondsSinceEpoch,
+            fingerprint: computeFileFingerprintSync(entity),
           ),
         );
       } on FileSystemException {

@@ -10,6 +10,73 @@ import '../reader/reader_screen.dart';
 import '../shelves/shelves_screen.dart';
 import 'widgets/book_cover.dart';
 
+/// Oculta o livro da biblioteca preservando o arquivo físico no aparelho
+/// e oferece desfazer rápido pela SnackBar.
+Future<void> hideBookWithUndo(
+  BuildContext context, {
+  required Book book,
+  required LibraryController libraryController,
+}) async {
+  await libraryController.hideBook(book);
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context)
+    ..clearSnackBars()
+    ..showSnackBar(
+      SnackBar(
+        content: Text('"${book.title}" oculto da biblioteca.'),
+        action: SnackBarAction(
+          label: 'Desfazer',
+          onPressed: () {
+            libraryController.restoreHiddenBook(book);
+          },
+        ),
+      ),
+    );
+}
+
+/// Pede confirmação explícita antes de apagar o arquivo físico do telefone.
+Future<bool> confirmAndDeleteBookFromDevice(
+  BuildContext context, {
+  required Book book,
+  required LibraryController libraryController,
+}) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Excluir arquivo do aparelho?'),
+      content: Text(
+        'O arquivo "${book.title}" (${book.formattedSize}) será apagado permanentemente do armazenamento do telefone.\n\nSe quiser apenas tirá-lo da lista do app sem apagar o arquivo, use "Ocultar da biblioteca".',
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(dialogContext).colorScheme.error,
+            foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+          ),
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: const Text('Excluir do aparelho'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true || !context.mounted) return false;
+
+  final error = await libraryController.deleteBookFromDevice(book);
+  if (!context.mounted) return error == null;
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(
+        error ?? 'Arquivo "${book.title}" excluído do aparelho.',
+      ),
+    ),
+  );
+  return error == null;
+}
+
 /// Tela de detalhes do livro: exibe metadados, sinopse, busca online
 /// (Google Books + Open Library) e seleção de capas alternativas offline.
 class BookDetailsScreen extends StatefulWidget {
@@ -65,14 +132,10 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
   }
 
   Future<void> _openMetadataSearchSheet(Book book) async {
-    final selected = await showModalBottomSheet<BookMetadataCandidate>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (context) => _MetadataSearchSheet(
-        initialQuery: cleanSearchQueryFromFilename(book.title),
-        metadataService: _metadataService,
-      ),
+    final selected = await BookMetadataSearchSheet.show(
+      context,
+      initialQuery: cleanSearchQueryFromFilename(book.title),
+      metadataService: _metadataService,
     );
     if (selected == null || !mounted) return;
 
@@ -91,6 +154,7 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
         publishedYear: resolved.publishedYear ?? book.publishedYear,
         rating: resolved.rating ?? book.rating,
         ratingsCount: resolved.ratingsCount ?? book.ratingsCount,
+        coverUrl: resolved.coverUrl,
       );
 
       if (resolved.coverUrl != null && resolved.coverUrl!.isNotEmpty) {
@@ -638,27 +702,80 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
                         book.customCoverPath!.isNotEmpty &&
                         book.hasCustomMetadata)
                       const SizedBox(height: 10),
-                    if (book.hasCustomMetadata)
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: colorScheme.error,
-                            side: BorderSide(
-                              color: colorScheme.error.withValues(alpha: 0.45),
+                      if (book.hasCustomMetadata)
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: colorScheme.error,
+                              side: BorderSide(
+                                color: colorScheme.error.withValues(alpha: 0.45),
+                              ),
                             ),
+                            onPressed: _isBusy
+                                ? null
+                                : () => _clearBookMetadata(book),
+                            icon: const Icon(
+                              Icons.delete_outline_rounded,
+                              size: 18,
+                            ),
+                            label: const Text('Excluir metadados'),
                           ),
-                          onPressed: _isBusy
-                              ? null
-                              : () => _clearBookMetadata(book),
-                          icon: const Icon(
-                            Icons.delete_outline_rounded,
-                            size: 18,
-                          ),
-                          label: const Text('Excluir metadados'),
                         ),
+                    ],
+                    const SizedBox(height: 20),
+                    const Divider(height: 1),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: _isBusy
+                            ? null
+                            : () async {
+                                final navigator = Navigator.of(context);
+                                await hideBookWithUndo(
+                                  context,
+                                  book: book,
+                                  libraryController: widget.libraryController,
+                                );
+                                if (mounted) {
+                                  navigator.pop();
+                                }
+                              },
+                        icon: const Icon(Icons.visibility_off_outlined, size: 18),
+                        label: const Text('Ocultar da biblioteca'),
                       ),
-                  ],
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: colorScheme.error,
+                          side: BorderSide(
+                            color: colorScheme.error.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        onPressed: _isBusy
+                            ? null
+                            : () async {
+                                final navigator = Navigator.of(context);
+                                final deleted = await confirmAndDeleteBookFromDevice(
+                                  context,
+                                  book: book,
+                                  libraryController: widget.libraryController,
+                                );
+                                if (deleted && mounted) {
+                                  navigator.pop();
+                                }
+                              },
+                        icon: const Icon(
+                          Icons.delete_forever_outlined,
+                          size: 18,
+                        ),
+                        label: const Text('Excluir arquivo do aparelho'),
+                      ),
+                    ),
                 ],
               ),
               if (_isBusy)
@@ -677,20 +794,37 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
   }
 }
 
-class _MetadataSearchSheet extends StatefulWidget {
-  const _MetadataSearchSheet({
+class BookMetadataSearchSheet extends StatefulWidget {
+  const BookMetadataSearchSheet({
+    super.key,
     required this.initialQuery,
     required this.metadataService,
   });
+
+  static Future<BookMetadataCandidate?> show(
+    BuildContext context, {
+    required String initialQuery,
+    required BookMetadataService metadataService,
+  }) {
+    return showModalBottomSheet<BookMetadataCandidate>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => BookMetadataSearchSheet(
+        initialQuery: initialQuery,
+        metadataService: metadataService,
+      ),
+    );
+  }
 
   final String initialQuery;
   final BookMetadataService metadataService;
 
   @override
-  State<_MetadataSearchSheet> createState() => _MetadataSearchSheetState();
+  State<BookMetadataSearchSheet> createState() => _BookMetadataSearchSheetState();
 }
 
-class _MetadataSearchSheetState extends State<_MetadataSearchSheet> {
+class _BookMetadataSearchSheetState extends State<BookMetadataSearchSheet> {
   late final TextEditingController _controller;
   List<BookMetadataCandidate> _results = const <BookMetadataCandidate>[];
   bool _isLoading = true;

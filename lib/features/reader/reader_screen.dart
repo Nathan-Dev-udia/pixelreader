@@ -459,6 +459,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
         rate: widget.settingsController.ttsRate,
         pitch: widget.settingsController.ttsPitch,
         voiceName: widget.settingsController.ttsVoiceName,
+        engine: widget.settingsController.ttsEngine,
       );
 
       if (started && lastScannedPage < _pageCount) {
