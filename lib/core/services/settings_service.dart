@@ -13,6 +13,7 @@ class SettingsService {
   static const _keyAppThemeMode = 'app_theme_mode';
   static const _keyReadingTheme = 'reading_theme';
   static const _keyLibraryViewMode = 'library_view_mode';
+  static const _keyShelvesGridView = 'shelves_grid_view';
   static const _keyReaderFontFamily = 'reader_font_family';
   static const _keyReaderFontSize = 'reader_font_size';
   static const _keyReaderLineHeight = 'reader_line_height';
@@ -76,6 +77,14 @@ class SettingsService {
 
   Future<void> setLibraryViewMode(LibraryViewMode mode) {
     return _prefs.setString(_keyLibraryViewMode, mode.storageKey);
+  }
+
+  bool getShelvesGridView() {
+    return _prefs.getBool(_keyShelvesGridView) ?? false;
+  }
+
+  Future<void> setShelvesGridView(bool value) {
+    return _prefs.setBool(_keyShelvesGridView, value);
   }
 
   ReaderTypographySettings getReaderTypography() {

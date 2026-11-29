@@ -180,15 +180,19 @@ class ReadingNowScreen extends StatelessWidget {
 
         final List<Book> carouselBooks;
         final String carouselTitle;
-        if (recent.length > 1) {
-          carouselBooks = recent.skip(1).toList(growable: false);
-          carouselTitle = 'ABERTOS RECENTEMENTE';
-        } else if (heroBook != null && allBooks.length > 1) {
-          carouselBooks = allBooks
+        if (heroBook != null && allBooks.length > 1) {
+          final unopened = allBooks
+              .where((b) => b.path != heroBook.path && b.lastReadAt == null)
+              .toList(growable: true)
+            ..sort(
+              (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+            );
+          final recentOthers = recent
               .where((b) => b.path != heroBook.path)
-              .take(10)
               .toList(growable: false);
-          carouselTitle = 'NA SUA ESTANTE';
+          carouselBooks = <Book>[...recentOthers, ...unopened];
+          carouselTitle =
+              recent.length > 1 ? 'ABERTOS RECENTEMENTE' : 'SEUS LIVROS';
         } else {
           carouselBooks = const <Book>[];
           carouselTitle = 'ABERTOS RECENTEMENTE';

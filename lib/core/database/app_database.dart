@@ -13,7 +13,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const _dbName = 'pixelreader.db';
-  static const _dbVersion = 5;
+  static const _dbVersion = 6;
   static const _booksTable = 'books';
   static const _shelvesTable = 'shelves';
   static const _shelfBooksTable = 'shelf_books';
@@ -58,7 +58,8 @@ class AppDatabase {
           CREATE TABLE $_shelvesTable (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL UNIQUE,
-            created_at INTEGER NOT NULL
+            created_at INTEGER NOT NULL,
+            cover_path TEXT
           )
         ''');
         await db.execute('''
@@ -89,7 +90,8 @@ class AppDatabase {
           CREATE TABLE $_wishlistFoldersTable (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL UNIQUE,
-            created_at INTEGER NOT NULL
+            created_at INTEGER NOT NULL,
+            cover_path TEXT
           )
         ''');
         await db.execute('''
@@ -179,6 +181,14 @@ class AppDatabase {
               PRIMARY KEY (folder_id, item_id)
             )
           ''');
+        }
+        if (oldVersion < 6) {
+          await db.execute(
+            'ALTER TABLE $_shelvesTable ADD COLUMN cover_path TEXT',
+          );
+          await db.execute(
+            'ALTER TABLE $_wishlistFoldersTable ADD COLUMN cover_path TEXT',
+          );
         }
       },
     );
@@ -434,6 +444,19 @@ class AppDatabase {
     );
   }
 
+  Future<void> updateShelfCoverPath({
+    required int shelfId,
+    required String? coverPath,
+  }) async {
+    final db = await database;
+    await db.update(
+      _shelvesTable,
+      <String, Object?>{'cover_path': coverPath},
+      where: 'id = ?',
+      whereArgs: <Object?>[shelfId],
+    );
+  }
+
   Future<void> deleteShelf(int shelfId) async {
     final db = await database;
     await db.transaction((txn) async {
@@ -563,6 +586,19 @@ class AppDatabase {
     await db.update(
       _wishlistFoldersTable,
       <String, Object?>{'name': name.trim()},
+      where: 'id = ?',
+      whereArgs: <Object?>[folderId],
+    );
+  }
+
+  Future<void> updateWishlistFolderCoverPath({
+    required int folderId,
+    required String? coverPath,
+  }) async {
+    final db = await database;
+    await db.update(
+      _wishlistFoldersTable,
+      <String, Object?>{'cover_path': coverPath},
       where: 'id = ?',
       whereArgs: <Object?>[folderId],
     );

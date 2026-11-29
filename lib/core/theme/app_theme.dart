@@ -138,13 +138,13 @@ enum ReadingTheme {
 /// Tema global do PixelReader em sintonia com a identidade da logo
 /// (azul-noite, ciano-petróleo e violeta suave sobre papel claro ou ardósia).
 abstract final class AppTheme {
-  static const Color _paperBg = Color(0xFFF5F7FA);
-  static const Color _paperSurface = Color(0xFFE9EEF5);
-  static const Color _paperCard = Color(0xFFFFFFFF);
-  static const Color _paperText = Color(0xFF0F1A2E);
-  static const Color _paperMuted = Color(0xFF54637A);
-  static const Color _paperAccent = Color(0xFF0E7490);
-  static const Color _paperOutline = Color(0xFFD3DCE8);
+  static const Color _paperBg = Color(0xFFF1E7D2);
+  static const Color _paperSurface = Color(0xFFE7DAC0);
+  static const Color _paperCard = Color(0xFFF7F0E0);
+  static const Color _paperText = Color(0xFF2B2118);
+  static const Color _paperMuted = Color(0xFF6A5A48);
+  static const Color _paperAccent = Color(0xFF0E6E85);
+  static const Color _paperOutline = Color(0xFFD2C0A2);
 
   static const Color _darkBg = Color(0xFF121722);
   static const Color _darkSurface = Color(0xFF182030);
@@ -158,16 +158,16 @@ abstract final class AppTheme {
     final colorScheme = const ColorScheme.light(
       primary: _paperAccent,
       onPrimary: Colors.white,
-      secondary: Color(0xFF6D4AC7),
+      secondary: Color(0xFF6B4E9B),
       onSecondary: Colors.white,
       surface: _paperBg,
       onSurface: _paperText,
       surfaceContainerLowest: _paperCard,
-      surfaceContainerLow: Color(0xFFEEF2F8),
+      surfaceContainerLow: Color(0xFFECE0C8),
       surfaceContainer: _paperSurface,
-      surfaceContainerHigh: Color(0xFFE1E8F2),
+      surfaceContainerHigh: Color(0xFFDFCFAF),
       outline: _paperOutline,
-      outlineVariant: Color(0xFFDEE6F0),
+      outlineVariant: Color(0xFFDCCBB0),
     );
 
     return _buildTheme(

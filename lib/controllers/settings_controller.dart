@@ -12,6 +12,7 @@ class SettingsController extends ChangeNotifier {
         _appThemeMode = _service.getAppThemeMode(),
         _readingTheme = _service.getReadingTheme(),
         _libraryViewMode = _service.getLibraryViewMode(),
+        _shelvesGridView = _service.getShelvesGridView(),
         _typography = _service.getReaderTypography();
 
   final SettingsService _service;
@@ -21,6 +22,7 @@ class SettingsController extends ChangeNotifier {
   ThemeMode _appThemeMode;
   ReadingTheme _readingTheme;
   LibraryViewMode _libraryViewMode;
+  bool _shelvesGridView;
   ReaderTypographySettings _typography;
 
   List<String> get watchedFolders => List<String>.unmodifiable(_watchedFolders);
@@ -28,6 +30,7 @@ class SettingsController extends ChangeNotifier {
   ThemeMode get appThemeMode => _appThemeMode;
   ReadingTheme get readingTheme => _readingTheme;
   LibraryViewMode get libraryViewMode => _libraryViewMode;
+  bool get shelvesGridView => _shelvesGridView;
   ReaderTypographySettings get typography => _typography;
 
   bool get hasSourcesConfigured => _scanAllStorage || _watchedFolders.isNotEmpty;
@@ -77,6 +80,13 @@ class SettingsController extends ChangeNotifier {
     if (_libraryViewMode == mode) return;
     _libraryViewMode = mode;
     await _service.setLibraryViewMode(mode);
+    notifyListeners();
+  }
+
+  Future<void> setShelvesGridView(bool value) async {
+    if (_shelvesGridView == value) return;
+    _shelvesGridView = value;
+    await _service.setShelvesGridView(value);
     notifyListeners();
   }
 

@@ -438,6 +438,27 @@ class LibraryController extends ChangeNotifier {
     await _database.deleteShelf(shelfId);
   }
 
+  Future<void> updateShelfCoverPath({
+    required int shelfId,
+    required String? coverPath,
+  }) async {
+    _shelves = _shelves
+        .map(
+          (s) => s.id == shelfId
+              ? s.copyWith(
+                  coverPath: coverPath,
+                  clearCoverPath: coverPath == null,
+                )
+              : s,
+        )
+        .toList(growable: false);
+    notifyListeners();
+    await _database.updateShelfCoverPath(
+      shelfId: shelfId,
+      coverPath: coverPath,
+    );
+  }
+
   Future<void> toggleBookInShelf({
     required int shelfId,
     required String bookPath,
@@ -576,6 +597,27 @@ class LibraryController extends ChangeNotifier {
         Map<int, Set<int>>.from(_wishlistFolderItemIds)..remove(folderId);
     notifyListeners();
     await _database.deleteWishlistFolder(folderId);
+  }
+
+  Future<void> updateWishlistFolderCoverPath({
+    required int folderId,
+    required String? coverPath,
+  }) async {
+    _wishlistFolders = _wishlistFolders
+        .map(
+          (f) => f.id == folderId
+              ? f.copyWith(
+                  coverPath: coverPath,
+                  clearCoverPath: coverPath == null,
+                )
+              : f,
+        )
+        .toList(growable: false);
+    notifyListeners();
+    await _database.updateWishlistFolderCoverPath(
+      folderId: folderId,
+      coverPath: coverPath,
+    );
   }
 
   Future<void> toggleWishlistItemInFolder({

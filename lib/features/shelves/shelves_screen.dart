@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../../controllers/library_controller.dart';
 import '../../controllers/settings_controller.dart';
+import '../../core/services/collection_cover_service.dart';
 import '../../models/book.dart';
 import '../../models/shelf.dart';
 import '../library/book_details_screen.dart';
@@ -249,19 +252,47 @@ class ShelvesTabContent extends StatelessWidget {
       ),
     );
     if (confirmed == true) {
+      await CollectionCoverService.deleteCollectionCover(shelf.coverPath);
       await libraryController.deleteShelf(shelf.id);
     }
+  }
+
+  Future<void> _pickShelfCover(Shelf shelf) async {
+    final path = await CollectionCoverService.pickAndSaveCollectionCover(
+      prefix: 'shelf',
+      id: shelf.id,
+      previousPath: shelf.coverPath,
+    );
+    if (path != null) {
+      await libraryController.updateShelfCoverPath(
+        shelfId: shelf.id,
+        coverPath: path,
+      );
+    }
+  }
+
+  Future<void> _removeShelfCover(Shelf shelf) async {
+    await CollectionCoverService.deleteCollectionCover(shelf.coverPath);
+    await libraryController.updateShelfCoverPath(
+      shelfId: shelf.id,
+      coverPath: null,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return AnimatedBuilder(
-      animation: libraryController,
+      animation: Listenable.merge(<Listenable>[
+        libraryController,
+        settingsController,
+      ]),
       builder: (context, _) {
         final shelves = libraryController.shelves;
+        final isGrid = settingsController.shelvesGridView;
 
         return Scaffold(
           floatingActionButton: FloatingActionButton.extended(
@@ -311,46 +342,91 @@ class ShelvesTabContent extends StatelessWidget {
                     ),
                   ),
                 )
-              : ListView.separated(
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    12,
-                    16,
-                    96 + MediaQuery.paddingOf(context).bottom,
-                  ),
-                  itemCount: shelves.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) {
-                    final shelf = shelves[index];
-                    final books = libraryController.booksInShelf(shelf.id);
-                    return _ShelfCard(
-                      shelf: shelf,
-                      books: books,
-                      onTap: () => Navigator.of(context).push<void>(
-                        MaterialPageRoute<void>(
-                          builder: (context) => _ShelfDetailScreen(
-                            shelfId: shelf.id,
-                            settingsController: settingsController,
-                            libraryController: libraryController,
-                          ),
-                        ),
+              : isGrid
+                  ? GridView.builder(
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        12,
+                        16,
+                        96 + bottomInset,
                       ),
-                      onRename: () => _renameShelf(context, shelf),
-                      onDelete: () => _deleteShelf(context, shelf),
-                    );
-                  },
-                ),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 2,
+                        mainAxisSpacing: 14,
+                        crossAxisSpacing: 14,
+                        childAspectRatio: 0.78,
+                      ),
+                      itemCount: shelves.length,
+                      itemBuilder: (context, index) {
+                        final shelf = shelves[index];
+                        final books = libraryController.booksInShelf(shelf.id);
+                        return _ShelfGridCard(
+                          shelf: shelf,
+                          books: books,
+                          onTap: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute<void>(
+                              builder: (context) => _ShelfDetailScreen(
+                                shelfId: shelf.id,
+                                settingsController: settingsController,
+                                libraryController: libraryController,
+                              ),
+                            ),
+                          ),
+                          onPickCover: () => _pickShelfCover(shelf),
+                          onRemoveCover: () => _removeShelfCover(shelf),
+                          onRename: () => _renameShelf(context, shelf),
+                          onDelete: () => _deleteShelf(context, shelf),
+                        );
+                      },
+                    )
+                  : ListView.separated(
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        12,
+                        16,
+                        96 + bottomInset,
+                      ),
+                      itemCount: shelves.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 10),
+                      itemBuilder: (context, index) {
+                        final shelf = shelves[index];
+                        final books = libraryController.booksInShelf(shelf.id);
+                        return _ShelfCard(
+                          shelf: shelf,
+                          books: books,
+                          onTap: () => Navigator.of(context).push<void>(
+                            MaterialPageRoute<void>(
+                              builder: (context) => _ShelfDetailScreen(
+                                shelfId: shelf.id,
+                                settingsController: settingsController,
+                                libraryController: libraryController,
+                              ),
+                            ),
+                          ),
+                          onPickCover: () => _pickShelfCover(shelf),
+                          onRemoveCover: () => _removeShelfCover(shelf),
+                          onRename: () => _renameShelf(context, shelf),
+                          onDelete: () => _deleteShelf(context, shelf),
+                        );
+                      },
+                    ),
         );
       },
     );
   }
 }
 
+bool _hasValidCoverFile(String? path) =>
+    path != null && path.isNotEmpty && File(path).existsSync();
+
 class _ShelfCard extends StatelessWidget {
   const _ShelfCard({
     required this.shelf,
     required this.books,
     required this.onTap,
+    required this.onPickCover,
+    required this.onRemoveCover,
     required this.onRename,
     required this.onDelete,
   });
@@ -358,6 +434,8 @@ class _ShelfCard extends StatelessWidget {
   final Shelf shelf;
   final List<Book> books;
   final VoidCallback onTap;
+  final VoidCallback onPickCover;
+  final VoidCallback onRemoveCover;
   final VoidCallback onRename;
   final VoidCallback onDelete;
 
@@ -367,6 +445,7 @@ class _ShelfCard extends StatelessWidget {
     final colorScheme = theme.colorScheme;
     final previewBooks = books.take(3).toList(growable: false);
     final countLabel = books.length == 1 ? '1 livro' : '${books.length} livros';
+    final hasCustomCover = _hasValidCoverFile(shelf.coverPath);
 
     return Card(
       child: InkWell(
@@ -376,7 +455,20 @@ class _ShelfCard extends StatelessWidget {
           padding: const EdgeInsets.all(14),
           child: Row(
             children: <Widget>[
-              if (previewBooks.isEmpty)
+              if (hasCustomCover)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: SizedBox(
+                    width: 60,
+                    height: 76,
+                    child: Image.file(
+                      File(shelf.coverPath!),
+                      fit: BoxFit.cover,
+                      cacheWidth: 320,
+                    ),
+                  ),
+                )
+              else if (previewBooks.isEmpty)
                 Container(
                   width: 56,
                   height: 76,
@@ -430,15 +522,26 @@ class _ShelfCard extends StatelessWidget {
               ),
               PopupMenuButton<String>(
                 onSelected: (value) {
+                  if (value == 'cover') onPickCover();
+                  if (value == 'remove_cover') onRemoveCover();
                   if (value == 'rename') onRename();
                   if (value == 'delete') onDelete();
                 },
-                itemBuilder: (context) => const <PopupMenuEntry<String>>[
-                  PopupMenuItem<String>(
+                itemBuilder: (context) => <PopupMenuEntry<String>>[
+                  const PopupMenuItem<String>(
+                    value: 'cover',
+                    child: Text('Escolher imagem'),
+                  ),
+                  if (hasCustomCover)
+                    const PopupMenuItem<String>(
+                      value: 'remove_cover',
+                      child: Text('Remover imagem'),
+                    ),
+                  const PopupMenuItem<String>(
                     value: 'rename',
                     child: Text('Renomear'),
                   ),
-                  PopupMenuItem<String>(
+                  const PopupMenuItem<String>(
                     value: 'delete',
                     child: Text('Excluir'),
                   ),
@@ -446,6 +549,131 @@ class _ShelfCard extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ShelfGridCard extends StatelessWidget {
+  const _ShelfGridCard({
+    required this.shelf,
+    required this.books,
+    required this.onTap,
+    required this.onPickCover,
+    required this.onRemoveCover,
+    required this.onRename,
+    required this.onDelete,
+  });
+
+  final Shelf shelf;
+  final List<Book> books;
+  final VoidCallback onTap;
+  final VoidCallback onPickCover;
+  final VoidCallback onRemoveCover;
+  final VoidCallback onRename;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final hasCustomCover = _hasValidCoverFile(shelf.coverPath);
+    final countLabel = books.length == 1 ? '1 livro' : '${books.length} livros';
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  if (hasCustomCover)
+                    Image.file(
+                      File(shelf.coverPath!),
+                      fit: BoxFit.cover,
+                      cacheWidth: 480,
+                    )
+                  else if (books.isNotEmpty)
+                    Container(
+                      color: colorScheme.surfaceContainerLow,
+                      padding: const EdgeInsets.all(10),
+                      child: BookCover(book: books.first, borderRadius: 6),
+                    )
+                  else
+                    Container(
+                      color: colorScheme.primary.withValues(alpha: 0.10),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        Icons.collections_bookmark_outlined,
+                        size: 38,
+                        color: colorScheme.primary,
+                      ),
+                    ),
+                  Positioned(
+                    top: 4,
+                    right: 4,
+                    child: Material(
+                      color: colorScheme.surface.withValues(alpha: 0.85),
+                      shape: const CircleBorder(),
+                      child: PopupMenuButton<String>(
+                        iconSize: 18,
+                        padding: EdgeInsets.zero,
+                        onSelected: (value) {
+                          if (value == 'cover') onPickCover();
+                          if (value == 'remove_cover') onRemoveCover();
+                          if (value == 'rename') onRename();
+                          if (value == 'delete') onDelete();
+                        },
+                        itemBuilder: (context) => <PopupMenuEntry<String>>[
+                          const PopupMenuItem<String>(
+                            value: 'cover',
+                            child: Text('Escolher imagem'),
+                          ),
+                          if (hasCustomCover)
+                            const PopupMenuItem<String>(
+                              value: 'remove_cover',
+                              child: Text('Remover imagem'),
+                            ),
+                          const PopupMenuItem<String>(
+                            value: 'rename',
+                            child: Text('Renomear'),
+                          ),
+                          const PopupMenuItem<String>(
+                            value: 'delete',
+                            child: Text('Excluir'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    shelf.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontFamily: 'serif',
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(countLabel, style: theme.textTheme.bodySmall),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -638,12 +866,50 @@ class _ShelfDetailScreen extends StatelessWidget {
           );
         }
 
+        final activeShelf = shelf;
         final books = libraryController.booksInShelf(shelfId);
+        final hasCover = _hasValidCoverFile(activeShelf.coverPath);
 
         return Scaffold(
-          appBar: AppBar(title: Text(shelf.name)),
+          appBar: AppBar(
+            title: Text(activeShelf.name),
+            actions: <Widget>[
+              IconButton(
+                tooltip: 'Escolher imagem da prateleira',
+                icon: const Icon(Icons.add_photo_alternate_outlined),
+                onPressed: () async {
+                  final path =
+                      await CollectionCoverService.pickAndSaveCollectionCover(
+                    prefix: 'shelf',
+                    id: activeShelf.id,
+                    previousPath: activeShelf.coverPath,
+                  );
+                  if (path != null) {
+                    await libraryController.updateShelfCoverPath(
+                      shelfId: activeShelf.id,
+                      coverPath: path,
+                    );
+                  }
+                },
+              ),
+              if (hasCover)
+                IconButton(
+                  tooltip: 'Remover imagem da prateleira',
+                  icon: const Icon(Icons.hide_image_outlined),
+                  onPressed: () async {
+                    await CollectionCoverService.deleteCollectionCover(
+                      activeShelf.coverPath,
+                    );
+                    await libraryController.updateShelfCoverPath(
+                      shelfId: activeShelf.id,
+                      coverPath: null,
+                    );
+                  },
+                ),
+            ],
+          ),
           floatingActionButton: FloatingActionButton.extended(
-            onPressed: () => _openAddBooksSheet(context, shelf!),
+            onPressed: () => _openAddBooksSheet(context, activeShelf),
             icon: const Icon(Icons.add_rounded),
             label: const Text('Adicionar livros'),
           ),

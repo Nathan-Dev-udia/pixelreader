@@ -380,7 +380,19 @@ class _LibraryScreenState extends State<LibraryScreen>
                       )
                       .toList(growable: false),
                 ),
-              ],
+              ] else
+                IconButton(
+                  tooltip: settings.shelvesGridView
+                      ? 'Exibir em lista'
+                      : 'Exibir em grade',
+                  icon: Icon(
+                    settings.shelvesGridView
+                        ? Icons.view_list_rounded
+                        : Icons.grid_view_rounded,
+                  ),
+                  onPressed: () =>
+                      settings.setShelvesGridView(!settings.shelvesGridView),
+                ),
             ],
             bottom: TabBar(
               controller: _tabController,

@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../../controllers/library_controller.dart';
+import '../../controllers/settings_controller.dart';
 import '../../core/services/book_metadata_service.dart';
+import '../../core/services/collection_cover_service.dart';
 import '../../models/wishlist_item.dart';
 
 /// Aba "Quero ler" (Lista de desejos): pesquisa online de livros futuros,
@@ -9,10 +13,12 @@ import '../../models/wishlist_item.dart';
 class WishlistScreen extends StatefulWidget {
   const WishlistScreen({
     super.key,
+    required this.settingsController,
     required this.libraryController,
     BookMetadataService? metadataService,
   }) : _metadataService = metadataService;
 
+  final SettingsController settingsController;
   final LibraryController libraryController;
   final BookMetadataService? _metadataService;
 
@@ -113,8 +119,31 @@ class _WishlistScreenState extends State<WishlistScreen>
       ),
     );
     if (confirmed == true) {
+      await CollectionCoverService.deleteCollectionCover(folder.coverPath);
       await widget.libraryController.deleteWishlistFolder(folder.id);
     }
+  }
+
+  Future<void> _pickFolderCover(WishlistFolder folder) async {
+    final path = await CollectionCoverService.pickAndSaveCollectionCover(
+      prefix: 'wishlist_folder',
+      id: folder.id,
+      previousPath: folder.coverPath,
+    );
+    if (path != null) {
+      await widget.libraryController.updateWishlistFolderCoverPath(
+        folderId: folder.id,
+        coverPath: path,
+      );
+    }
+  }
+
+  Future<void> _removeFolderCover(WishlistFolder folder) async {
+    await CollectionCoverService.deleteCollectionCover(folder.coverPath);
+    await widget.libraryController.updateWishlistFolderCoverPath(
+      folderId: folder.id,
+      coverPath: null,
+    );
   }
 
   @override
@@ -124,8 +153,12 @@ class _WishlistScreenState extends State<WishlistScreen>
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return AnimatedBuilder(
-      animation: widget.libraryController,
+      animation: Listenable.merge(<Listenable>[
+        widget.libraryController,
+        widget.settingsController,
+      ]),
       builder: (context, _) {
+        final isFolderGrid = widget.settingsController.shelvesGridView;
         final allItems = widget.libraryController.wishlistItems;
         final query = _filterQuery.trim().toLowerCase();
         final filteredItems = allItems.where((item) {
@@ -325,36 +358,84 @@ class _WishlistScreenState extends State<WishlistScreen>
                   ),
                 ),
               )
-            : ListView.separated(
-                padding: EdgeInsets.fromLTRB(16, 12, 16, 96 + bottomInset),
-                itemCount: folders.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 10),
-                itemBuilder: (context, index) {
-                  final folder = folders[index];
-                  final folderItems = widget.libraryController
-                      .wishlistItemsInFolder(folder.id);
-                  return _WishlistFolderCard(
-                    folder: folder,
-                    items: folderItems,
-                    onTap: () => Navigator.of(context).push<void>(
-                      MaterialPageRoute<void>(
-                        builder: (context) => _WishlistFolderDetailScreen(
-                          folderId: folder.id,
-                          libraryController: widget.libraryController,
-                          onOpenItemDetails: _openItemDetails,
-                        ),
-                      ),
+            : isFolderGrid
+                ? GridView.builder(
+                    padding: EdgeInsets.fromLTRB(16, 12, 16, 96 + bottomInset),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      mainAxisSpacing: 14,
+                      crossAxisSpacing: 14,
+                      childAspectRatio: 0.78,
                     ),
-                    onRename: () => _renameFolder(folder),
-                    onDelete: () => _deleteFolder(folder),
+                    itemCount: folders.length,
+                    itemBuilder: (context, index) {
+                      final folder = folders[index];
+                      final folderItems = widget.libraryController
+                          .wishlistItemsInFolder(folder.id);
+                      return _WishlistFolderGridCard(
+                        folder: folder,
+                        items: folderItems,
+                        onTap: () => Navigator.of(context).push<void>(
+                          MaterialPageRoute<void>(
+                            builder: (context) => _WishlistFolderDetailScreen(
+                              folderId: folder.id,
+                              libraryController: widget.libraryController,
+                              onOpenItemDetails: _openItemDetails,
+                            ),
+                          ),
+                        ),
+                        onPickCover: () => _pickFolderCover(folder),
+                        onRemoveCover: () => _removeFolderCover(folder),
+                        onRename: () => _renameFolder(folder),
+                        onDelete: () => _deleteFolder(folder),
+                      );
+                    },
+                  )
+                : ListView.separated(
+                    padding: EdgeInsets.fromLTRB(16, 12, 16, 96 + bottomInset),
+                    itemCount: folders.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (context, index) {
+                      final folder = folders[index];
+                      final folderItems = widget.libraryController
+                          .wishlistItemsInFolder(folder.id);
+                      return _WishlistFolderCard(
+                        folder: folder,
+                        items: folderItems,
+                        onTap: () => Navigator.of(context).push<void>(
+                          MaterialPageRoute<void>(
+                            builder: (context) => _WishlistFolderDetailScreen(
+                              folderId: folder.id,
+                              libraryController: widget.libraryController,
+                              onOpenItemDetails: _openItemDetails,
+                            ),
+                          ),
+                        ),
+                        onPickCover: () => _pickFolderCover(folder),
+                        onRemoveCover: () => _removeFolderCover(folder),
+                        onRename: () => _renameFolder(folder),
+                        onDelete: () => _deleteFolder(folder),
+                      );
+                    },
                   );
-                },
-              );
 
         return Scaffold(
           appBar: AppBar(
             title: const Text('Lista de desejos'),
             actions: <Widget>[
+              if (_tabController.index == 1)
+                IconButton(
+                  tooltip:
+                      isFolderGrid ? 'Exibir em lista' : 'Exibir em grade',
+                  icon: Icon(
+                    isFolderGrid
+                        ? Icons.view_list_rounded
+                        : Icons.grid_view_rounded,
+                  ),
+                  onPressed: () =>
+                      widget.settingsController.setShelvesGridView(!isFolderGrid),
+                ),
               IconButton(
                 tooltip: 'Pesquisar livros online',
                 onPressed: _openOnlineSearch,
@@ -504,11 +585,16 @@ class _WishlistGridTile extends StatelessWidget {
   }
 }
 
+bool _hasValidWishlistCover(String? path) =>
+    path != null && path.isNotEmpty && File(path).existsSync();
+
 class _WishlistFolderCard extends StatelessWidget {
   const _WishlistFolderCard({
     required this.folder,
     required this.items,
     required this.onTap,
+    required this.onPickCover,
+    required this.onRemoveCover,
     required this.onRename,
     required this.onDelete,
   });
@@ -516,6 +602,8 @@ class _WishlistFolderCard extends StatelessWidget {
   final WishlistFolder folder;
   final List<WishlistItem> items;
   final VoidCallback onTap;
+  final VoidCallback onPickCover;
+  final VoidCallback onRemoveCover;
   final VoidCallback onRename;
   final VoidCallback onDelete;
 
@@ -525,6 +613,7 @@ class _WishlistFolderCard extends StatelessWidget {
     final colorScheme = theme.colorScheme;
     final preview = items.take(3).toList(growable: false);
     final countLabel = items.length == 1 ? '1 livro' : '${items.length} livros';
+    final hasCustomCover = _hasValidWishlistCover(folder.coverPath);
 
     return Card(
       child: InkWell(
@@ -534,7 +623,20 @@ class _WishlistFolderCard extends StatelessWidget {
           padding: const EdgeInsets.all(14),
           child: Row(
             children: <Widget>[
-              if (preview.isEmpty)
+              if (hasCustomCover)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: SizedBox(
+                    width: 60,
+                    height: 76,
+                    child: Image.file(
+                      File(folder.coverPath!),
+                      fit: BoxFit.cover,
+                      cacheWidth: 320,
+                    ),
+                  ),
+                )
+              else if (preview.isEmpty)
                 Container(
                   width: 56,
                   height: 76,
@@ -600,15 +702,26 @@ class _WishlistFolderCard extends StatelessWidget {
               ),
               PopupMenuButton<String>(
                 onSelected: (value) {
+                  if (value == 'cover') onPickCover();
+                  if (value == 'remove_cover') onRemoveCover();
                   if (value == 'rename') onRename();
                   if (value == 'delete') onDelete();
                 },
-                itemBuilder: (context) => const <PopupMenuEntry<String>>[
-                  PopupMenuItem<String>(
+                itemBuilder: (context) => <PopupMenuEntry<String>>[
+                  const PopupMenuItem<String>(
+                    value: 'cover',
+                    child: Text('Escolher imagem'),
+                  ),
+                  if (hasCustomCover)
+                    const PopupMenuItem<String>(
+                      value: 'remove_cover',
+                      child: Text('Remover imagem'),
+                    ),
+                  const PopupMenuItem<String>(
                     value: 'rename',
                     child: Text('Renomear'),
                   ),
-                  PopupMenuItem<String>(
+                  const PopupMenuItem<String>(
                     value: 'delete',
                     child: Text('Excluir'),
                   ),
@@ -616,6 +729,139 @@ class _WishlistFolderCard extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WishlistFolderGridCard extends StatelessWidget {
+  const _WishlistFolderGridCard({
+    required this.folder,
+    required this.items,
+    required this.onTap,
+    required this.onPickCover,
+    required this.onRemoveCover,
+    required this.onRename,
+    required this.onDelete,
+  });
+
+  final WishlistFolder folder;
+  final List<WishlistItem> items;
+  final VoidCallback onTap;
+  final VoidCallback onPickCover;
+  final VoidCallback onRemoveCover;
+  final VoidCallback onRename;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final hasCustomCover = _hasValidWishlistCover(folder.coverPath);
+    final countLabel = items.length == 1 ? '1 livro' : '${items.length} livros';
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  if (hasCustomCover)
+                    Image.file(
+                      File(folder.coverPath!),
+                      fit: BoxFit.cover,
+                      cacheWidth: 480,
+                    )
+                  else if (items.isNotEmpty && items.first.coverUrl != null)
+                    Container(
+                      color: colorScheme.surfaceContainerLow,
+                      padding: const EdgeInsets.all(10),
+                      child: Image.network(
+                        items.first.coverUrl!,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, _, _) => Icon(
+                          Icons.folder_outlined,
+                          size: 38,
+                          color: colorScheme.primary,
+                        ),
+                      ),
+                    )
+                  else
+                    Container(
+                      color: colorScheme.primary.withValues(alpha: 0.10),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        Icons.folder_outlined,
+                        size: 38,
+                        color: colorScheme.primary,
+                      ),
+                    ),
+                  Positioned(
+                    top: 4,
+                    right: 4,
+                    child: Material(
+                      color: colorScheme.surface.withValues(alpha: 0.85),
+                      shape: const CircleBorder(),
+                      child: PopupMenuButton<String>(
+                        iconSize: 18,
+                        padding: EdgeInsets.zero,
+                        onSelected: (value) {
+                          if (value == 'cover') onPickCover();
+                          if (value == 'remove_cover') onRemoveCover();
+                          if (value == 'rename') onRename();
+                          if (value == 'delete') onDelete();
+                        },
+                        itemBuilder: (context) => <PopupMenuEntry<String>>[
+                          const PopupMenuItem<String>(
+                            value: 'cover',
+                            child: Text('Escolher imagem'),
+                          ),
+                          if (hasCustomCover)
+                            const PopupMenuItem<String>(
+                              value: 'remove_cover',
+                              child: Text('Remover imagem'),
+                            ),
+                          const PopupMenuItem<String>(
+                            value: 'rename',
+                            child: Text('Renomear'),
+                          ),
+                          const PopupMenuItem<String>(
+                            value: 'delete',
+                            child: Text('Excluir'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    folder.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontFamily: 'serif',
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(countLabel, style: theme.textTheme.bodySmall),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -1273,12 +1519,50 @@ class _WishlistFolderDetailScreen extends StatelessWidget {
           );
         }
 
+        final activeFolder = folder;
         final items = libraryController.wishlistItemsInFolder(folderId);
+        final hasCover = _hasValidWishlistCover(activeFolder.coverPath);
 
         return Scaffold(
-          appBar: AppBar(title: Text(folder.name)),
+          appBar: AppBar(
+            title: Text(activeFolder.name),
+            actions: <Widget>[
+              IconButton(
+                tooltip: 'Escolher imagem da pasta',
+                icon: const Icon(Icons.add_photo_alternate_outlined),
+                onPressed: () async {
+                  final path =
+                      await CollectionCoverService.pickAndSaveCollectionCover(
+                    prefix: 'wishlist_folder',
+                    id: activeFolder.id,
+                    previousPath: activeFolder.coverPath,
+                  );
+                  if (path != null) {
+                    await libraryController.updateWishlistFolderCoverPath(
+                      folderId: activeFolder.id,
+                      coverPath: path,
+                    );
+                  }
+                },
+              ),
+              if (hasCover)
+                IconButton(
+                  tooltip: 'Remover imagem da pasta',
+                  icon: const Icon(Icons.hide_image_outlined),
+                  onPressed: () async {
+                    await CollectionCoverService.deleteCollectionCover(
+                      activeFolder.coverPath,
+                    );
+                    await libraryController.updateWishlistFolderCoverPath(
+                      folderId: activeFolder.id,
+                      coverPath: null,
+                    );
+                  },
+                ),
+            ],
+          ),
           floatingActionButton: FloatingActionButton.extended(
-            onPressed: () => _openAddItemsSheet(context, folder!),
+            onPressed: () => _openAddItemsSheet(context, activeFolder),
             icon: const Icon(Icons.add_rounded),
             label: const Text('Adicionar livros'),
           ),

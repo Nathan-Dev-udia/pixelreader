@@ -95,6 +95,7 @@ class _HomeShellState extends State<HomeShell> {
         onOpenFoldersTab: _openFoldersScreen,
       ),
       WishlistScreen(
+        settingsController: widget.settingsController,
         libraryController: widget.libraryController,
       ),
       SettingsScreen(

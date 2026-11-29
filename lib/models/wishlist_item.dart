@@ -99,21 +99,26 @@ class WishlistFolder {
     required this.id,
     required this.name,
     required this.createdAt,
+    this.coverPath,
   });
 
   final int id;
   final String name;
   final int createdAt;
+  final String? coverPath;
 
   WishlistFolder copyWith({
     int? id,
     String? name,
     int? createdAt,
+    String? coverPath,
+    bool clearCoverPath = false,
   }) {
     return WishlistFolder(
       id: id ?? this.id,
       name: name ?? this.name,
       createdAt: createdAt ?? this.createdAt,
+      coverPath: clearCoverPath ? null : (coverPath ?? this.coverPath),
     );
   }
 
@@ -122,6 +127,7 @@ class WishlistFolder {
       'id': id,
       'name': name,
       'created_at': createdAt,
+      'cover_path': coverPath,
     };
   }
 
@@ -130,6 +136,7 @@ class WishlistFolder {
       id: (map['id'] as num).toInt(),
       name: map['name'] as String,
       createdAt: (map['created_at'] as num?)?.toInt() ?? 0,
+      coverPath: map['cover_path'] as String?,
     );
   }
 }

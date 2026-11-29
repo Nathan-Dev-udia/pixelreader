@@ -141,11 +141,18 @@ void main() {
     });
 
     test('Shelf serializes to and from SQLite map', () {
-      const shelf = Shelf(id: 3, name: 'Fantasia', createdAt: 1700000000000);
+      const shelf = Shelf(
+        id: 3,
+        name: 'Fantasia',
+        createdAt: 1700000000000,
+        coverPath: '/tmp/shelf_cover.jpg',
+      );
       final restored = Shelf.fromMap(shelf.toMap());
       expect(restored.id, 3);
       expect(restored.name, 'Fantasia');
       expect(restored.createdAt, 1700000000000);
+      expect(restored.coverPath, '/tmp/shelf_cover.jpg');
+      expect(restored.copyWith(clearCoverPath: true).coverPath, isNull);
     });
 
     test('WishlistItem and WishlistFolder serialize to and from SQLite map', () {
@@ -173,10 +180,24 @@ void main() {
         id: 2,
         name: 'Próximas compras',
         createdAt: 1700000000000,
+        coverPath: '/tmp/wishlist_folder.jpg',
       );
       final restoredFolder = WishlistFolder.fromMap(folder.toMap());
       expect(restoredFolder.id, 2);
       expect(restoredFolder.name, 'Próximas compras');
+      expect(restoredFolder.coverPath, '/tmp/wishlist_folder.jpg');
+      expect(restoredFolder.copyWith(clearCoverPath: true).coverPath, isNull);
+    });
+
+    test('SettingsController persists shelvesGridView preference', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final service = await SettingsService.create();
+      final controller = SettingsController(service);
+      expect(controller.shelvesGridView, isFalse);
+
+      await controller.setShelvesGridView(true);
+      expect(controller.shelvesGridView, isTrue);
+      expect(service.getShelvesGridView(), isTrue);
     });
   });
 
