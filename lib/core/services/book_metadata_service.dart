@@ -343,6 +343,22 @@ String? localizeGenresToPortuguese(String? rawGenre) {
   return _extractGenres(parts, language: 'pt');
 }
 
+/// Extrai a lista de gêneros normalizados e únicos de um livro para exibição/filtro.
+List<String> extractBookGenres(String? rawGenre) {
+  final localized = localizeGenresToPortuguese(rawGenre);
+  if (localized == null || localized.isEmpty) return const <String>[];
+  final seen = <String>{};
+  final result = <String>[];
+  for (final part in localized.split(',')) {
+    final trimmed = part.trim();
+    if (trimmed.isEmpty) continue;
+    if (seen.add(trimmed.toLowerCase())) {
+      result.add(trimmed);
+    }
+  }
+  return result;
+}
+
 String? _extractGenres(dynamic rawGenres, {String? language}) {
   if (rawGenres is! List) return null;
   const genericLabels = <String>{

@@ -20,6 +20,7 @@ import 'package:pixelreader/core/services/epub_parser.dart';
 import 'package:pixelreader/core/services/file_fingerprint.dart';
 import 'package:pixelreader/core/services/google_drive_service.dart';
 import 'package:pixelreader/core/services/piper_voice_manager.dart';
+import 'package:pixelreader/core/services/quotes_export_service.dart';
 import 'package:pixelreader/core/services/settings_service.dart';
 import 'package:pixelreader/core/services/translation_service.dart';
 import 'package:pixelreader/core/services/tts_service.dart';
@@ -2210,6 +2211,83 @@ void main() {
       final result = await service.translate('Good morning, world!', targetLang: 'pt');
       expect(result.translatedText, 'Bom dia, mundo!');
       expect(result.provider, 'MyMemory');
+    });
+
+    test('extractBookGenres normaliza, traduz e remove duplicatas', () {
+      expect(extractBookGenres(null), isEmpty);
+      expect(extractBookGenres('   '), isEmpty);
+      expect(
+        extractBookGenres('Fantasy, Young Adult, fantasia, Mystery'),
+        <String>['Fantasia', 'Ficção juvenil', 'Mistério'],
+      );
+    });
+
+    test('formatQuotesAsMarkdown e formatQuotesAsPlainText agrupam por livro', () {
+      const pdfBook = Book(
+        path: '/books/dom_casmurro.pdf',
+        title: 'Dom Casmurro',
+        folderPath: '/books',
+        fileSize: 1024,
+        modifiedAt: 1000,
+        author: 'Machado de Assis',
+      );
+      const epubBook = Book(
+        path: '/books/duna.epub',
+        title: 'Duna',
+        folderPath: '/books',
+        fileSize: 2048,
+        modifiedAt: 2000,
+        author: 'Frank Herbert',
+      );
+
+      final items = <QuoteWithBook>[
+        const QuoteWithBook(
+          book: pdfBook,
+          quote: BookQuote(
+            id: 1,
+            bookPath: '/books/dom_casmurro.pdf',
+            pageNumber: 42,
+            quoteText: 'Capitu, olhos de ressaca.',
+            note: 'Cena clássica',
+            color: HighlightColor.yellow,
+            createdAt: 1000,
+          ),
+        ),
+        const QuoteWithBook(
+          book: epubBook,
+          quote: BookQuote(
+            id: 2,
+            bookPath: '/books/duna.epub',
+            pageNumber: 3,
+            quoteText: 'O medo é o assassino da mente.',
+            color: HighlightColor.blue,
+            createdAt: 2000,
+          ),
+        ),
+      ];
+
+      final md = formatQuotesAsMarkdown(items);
+      expect(md, contains('## Dom Casmurro'));
+      expect(md, contains('_Machado de Assis_'));
+      expect(md, contains('> Capitu, olhos de ressaca.'));
+      expect(md, contains('**Nota:** Cena clássica'));
+      expect(md, contains('_Pág. 42 • Amarelo_'));
+      expect(md, contains('## Duna'));
+      expect(md, contains('_Cap. 3 • Azul_'));
+
+      final txt = formatQuotesAsPlainText(items);
+      expect(txt, contains('Dom Casmurro — Machado de Assis'));
+      expect(txt, contains('"Capitu, olhos de ressaca."'));
+      expect(txt, contains('Nota: Cena clássica'));
+      expect(txt, contains('(Pág. 42 • Amarelo)'));
+      expect(txt, contains('Duna — Frank Herbert'));
+      expect(txt, contains('(Cap. 3 • Azul)'));
+    });
+
+    test('temas da aplicacao ocultam o checkmark dos chips selecionados', () {
+      expect(AppTheme.light().chipTheme.showCheckmark, isFalse);
+      expect(AppTheme.day().chipTheme.showCheckmark, isFalse);
+      expect(AppTheme.dark().chipTheme.showCheckmark, isFalse);
     });
   });
 }

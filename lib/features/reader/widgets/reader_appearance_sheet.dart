@@ -303,6 +303,7 @@ class _LayoutTab extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         SegmentedButton<double>(
+          showSelectedIcon: false,
           segments: const <ButtonSegment<double>>[
             ButtonSegment<double>(value: 14, label: Text('Estreita')),
             ButtonSegment<double>(value: 24, label: Text('Média')),
@@ -322,6 +323,7 @@ class _LayoutTab extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         SegmentedButton<bool>(
+          showSelectedIcon: false,
           segments: const <ButtonSegment<bool>>[
             ButtonSegment<bool>(
               value: true,

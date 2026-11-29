@@ -50,6 +50,7 @@ class LibraryController extends ChangeNotifier {
   Map<int, Set<int>> _wishlistFolderItemIds = <int, Set<int>>{};
   String _searchQuery = '';
   bool _favoritesOnly = false;
+  String? _selectedGenre;
   LibrarySortOrder _sortOrder = LibrarySortOrder.recent;
   bool _isLoading = true;
   bool _isScanning = false;
@@ -136,7 +137,31 @@ class LibraryController extends ChangeNotifier {
   }
   String get searchQuery => _searchQuery;
   bool get favoritesOnly => _favoritesOnly;
+  String? get selectedGenre => _selectedGenre;
   LibrarySortOrder get sortOrder => _sortOrder;
+
+  /// Lista de gêneros presentes nos livros visíveis com sua contagem de livros.
+  List<({String name, int count})> get availableGenres {
+    final counts = <String, int>{};
+    final labels = <String, String>{};
+    for (final book in _allBooks) {
+      if (book.isHidden) continue;
+      for (final genre in extractBookGenres(book.genre)) {
+        final key = genre.toLowerCase();
+        labels.putIfAbsent(key, () => genre);
+        counts[key] = (counts[key] ?? 0) + 1;
+      }
+    }
+    final entries = counts.entries
+        .map((entry) => (name: labels[entry.key]!, count: entry.value))
+        .toList(growable: false);
+    entries.sort((a, b) {
+      final countCmp = b.count.compareTo(a.count);
+      if (countCmp != 0) return countCmp;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return entries;
+  }
   bool get isLoading => _isLoading;
   bool get isScanning => _isScanning;
   bool get hasPermission => _hasPermission;
@@ -166,9 +191,15 @@ class LibraryController extends ChangeNotifier {
   /// Lista filtrada e ordenada pronta para renderização na biblioteca.
   List<Book> get visibleBooks {
     final query = _searchQuery.trim().toLowerCase();
+    final selectedGenreLower = _selectedGenre?.trim().toLowerCase();
     final filtered = _allBooks.where((book) {
       if (book.isHidden) return false;
       if (_favoritesOnly && !book.isFavorite) return false;
+      if (selectedGenreLower != null && selectedGenreLower.isNotEmpty) {
+        final matchesGenre = extractBookGenres(book.genre)
+            .any((genre) => genre.toLowerCase() == selectedGenreLower);
+        if (!matchesGenre) return false;
+      }
       if (query.isEmpty) return true;
       return book.title.toLowerCase().contains(query) ||
           book.folderName.toLowerCase().contains(query) ||
@@ -281,6 +312,25 @@ class LibraryController extends ChangeNotifier {
   void setFavoritesOnly(bool value) {
     if (_favoritesOnly == value) return;
     _favoritesOnly = value;
+    notifyListeners();
+  }
+
+  void setSelectedGenre(String? genre) {
+    final trimmed = genre?.trim();
+    final normalized = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    final nextValue = normalized != null &&
+            _selectedGenre?.toLowerCase() == normalized.toLowerCase()
+        ? null
+        : normalized;
+    if (_selectedGenre == nextValue) return;
+    _selectedGenre = nextValue;
+    notifyListeners();
+  }
+
+  void clearFilters() {
+    if (!_favoritesOnly && _selectedGenre == null) return;
+    _favoritesOnly = false;
+    _selectedGenre = null;
     notifyListeners();
   }
 

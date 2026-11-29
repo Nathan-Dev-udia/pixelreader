@@ -10,7 +10,7 @@ Lista de tarefas e funcionalidades planejadas para a evolução do **PixelReader
 
 ## Base do Projeto e Persistência Local
 
-- [x] Definir tema, tipografia e interface minimalista em tom de papel com modo claro/escuro.
+- [x] Definir tema, tipografia e interface minimalista com modos **Sistema**, **Dia**, **Papel** e **Escuro**.
 - [x] Estruturar arquitetura do app e persistência local (biblioteca, progresso, favoritos, estantes, desejos e cache de capas) 100% offline.
 - [x] Expandir persistência local para marcadores (`book_bookmarks`) e citações/destaques com notas (`book_quotes`).
 - [ ] Persistir histórico de palavras consultadas no dicionário.
@@ -19,14 +19,14 @@ Lista de tarefas e funcionalidades planejadas para a evolução do **PixelReader
 
 - [x] Permitir escolher pastas específicas do dispositivo para leitura (evitando varredura global lenta por padrão) + opção **"Ler todos os documentos"**.
 - [x] Usar capa nativa do PDF (página 1) e EPUB por padrão, com opção de buscar metadados e capas alternativas online.
-- [x] Modos de visualização da biblioteca: completa, resumida e grade.
+- [x] Modos de visualização da biblioteca: completa, resumida e grade, além de filtro por favoritos e por **gênero**.
 - [x] Gerenciamento de acervo: ocultar/restaurar livro da biblioteca, excluir arquivo do aparelho, resetar biblioteca e conservar progresso/citações/marcadores ao mover arquivos de pasta (`file_fingerprint`).
 - [ ] Adicionar modo de visualização focado apenas em miniaturas grandes de capas (sem título/rodapé).
 
 ## Formatos Suportados
 
-- [x] Suporte completo a **PDF** (Modo Documento + Modo Leitura Reflow opcional).
-- [x] Suporte completo a **EPUB** (leitura paginada, sumário, busca, capa e anotações).
+- [x] Suporte completo a **PDF** (Modo Documento + Modo Leitura Reflow opcional com exibição de imagens).
+- [x] Suporte completo a **EPUB** (leitura paginada, imagens embutidas, sumário, busca, capa e anotações).
 - [ ] Suporte a **MOBI, AZW3, FB2, DOC, DOCX, RTF, TXT, CHM e DjVu**.
 
 ## Experiência de Leitura e Navegação
@@ -35,29 +35,30 @@ Lista de tarefas e funcionalidades planejadas para a evolução do **PixelReader
 - [x] Controle tipográfico (EPUB e PDF Reflow): fonte, tamanho, espaçamento entre linhas e parágrafos, margens, alinhamento (justificado ou à esquerda) e **animação 3D de virada de página**.
 - [x] Miniaturas de páginas, sumário hierárquico, busca interna com contexto e histórico de saltos.
 - [x] Orientação explícita por sessão (Rotação livre, Retrato, Paisagem Esq/Dir).
+- [x] Virada de páginas pelos botões físicos de volume quando os menus do leitor estiverem fechados.
 - [ ] Ajuste fino de brilho deslizando o dedo na borda da tela.
 - [ ] Hifenização automática no leitor fluido.
 - [ ] Fontes personalizadas ("Minhas fontes"): importar e instalar arquivos `.ttf`/`.otf` próprios.
-- [ ] Virada de páginas pelos botões físicos de volume.
 
 ## Recursos Avançados de Documentos
 
-- [x] Modo de coluna única (reflow) opcional para PDFs de texto corrido, com decomposição de ligaduras (`ﬁ`, `ﬂ`, `ﬀ`, etc.).
+- [x] Modo de coluna única (reflow) opcional para PDFs de texto corrido, com decomposição de ligaduras (`ﬁ`, `ﬂ`, `ﬀ`, etc.) e suporte a páginas com imagens.
 - [ ] Recorte automático de margens em branco (PDF Modo Documento e DjVu).
 - [ ] Notas de rodapé em pop-up flutuante (EPUB, FB2 e DOCX).
 - [ ] Modo multijanela (tela dividida para comparar dois livros ou livro + tradução) e divisão de documentos.
 
-## Grifos, Anotações e Dicionário
+## Grifos, Anotações, Tradução e Dicionário
 
 - [x] Destaques no texto com 4 cores configuráveis, notas pessoais e marcadores por livro.
 - [x] Dicionário gratuito integrado na seleção de texto e menu do leitor (Wikcionário PT + Free Dictionary EN).
-- [ ] Exportação de citações e notas de um livro como texto/Markdown.
-- [ ] Seção unificada global reunindo citações, notas e marcadores de **todos os livros** em um só lugar.
+- [x] Tradutor gratuito integrado na seleção de texto e menu do leitor (`TranslationService`).
+- [x] Exportação de citações e notas como texto simples ou Markdown.
+- [x] Seção unificada global reunindo citações e notas de **todos os livros** (aba **Citações** na Biblioteca).
 - [ ] Seção dedicada de histórico de palavras pesquisadas no dicionário.
-- [ ] Integração opcional com dicionários offline instalados no Android (ColorDict, GoldenDict, Livio) e atalho direto para o Google Tradutor.
+- [ ] Integração opcional com biblioteca de dicionários offline instalados no Android (ColorDict, GoldenDict, Livio) e atalho para tradução completa de livros.
 
 ## Áudio (TTS) e Sincronização em Nuvem
 
-- [x] Leitura em voz alta em segundo plano (`TtsPlaybackService`) com tela bloqueada, notificação de mídia e suporte multi-motor organizado por idioma (Microsoft Edge Neural Online, Piper Neural Offline via `sherpa_onnx` e vozes nativas do Android).
+- [x] Leitura em voz alta em segundo plano (`TtsPlaybackService`) com tela bloqueada, notificação de mídia, salvamento contínuo da página e suporte multi-motor organizado por idioma (Microsoft Edge Neural Online, Piper Neural Offline via `sherpa_onnx` e vozes nativas do Android).
 - [ ] Configurar OAuth Android / Google Cloud e reativar aba **Drive** (atualmente oculta em `HomeShell`, com estrutura base em `google_drive_service.dart` e `drive_tab_content.dart`) para listar pastas/arquivos do Google Drive e abrir documentos sem baixar definitivamente.
 - [ ] Sincronização via Google Drive (`appDataFolder`) para manter progresso de leitura, marcadores, citações e notas entre dispositivos.

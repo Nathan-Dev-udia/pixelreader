@@ -73,14 +73,24 @@ jobs:
       - name: Generate release notes
         run: |
           prev_tag=$(git tag --list 'v*' --sort=-version:refname | head -n 1 || true)
-          if [ -n "$prev_tag" ]; then
-            range="${prev_tag}..HEAD"
-          else
-            range="-n 5"
+          use_novidades=0
+          if [ -s docs/Novidades.md ]; then
+            if [ -z "$prev_tag" ] || git diff --name-only "${prev_tag}..HEAD" -- docs/Novidades.md | grep -q .; then
+              use_novidades=1
+            fi
           fi
-          git log $range --no-merges --pretty=format:'%s' \
-            | sed -E 's/^(feat|fix|docs|chore|refactor|test|perf|ci)(\([^)]+\))?:\s*//' \
-            | sed 's/^/- /' > release_notes.md || true
+          if [ "$use_novidades" -eq 1 ]; then
+            cp docs/Novidades.md release_notes.md
+          else
+            if [ -n "$prev_tag" ]; then
+              range="${prev_tag}..HEAD"
+            else
+              range="-n 5"
+            fi
+            git log $range --no-merges --pretty=format:'%s' \
+              | sed -E 's/^(feat|fix|docs|chore|refactor|test|perf|ci)(\([^)]+\))?:\s*//' \
+              | sed 's/^/- /' > release_notes.md || true
+          fi
           if [ ! -s release_notes.md ]; then
             printf '%s\n' '- Melhorias gerais, correções e estabilidade na leitura.' > release_notes.md
           fi

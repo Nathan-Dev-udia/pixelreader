@@ -9,6 +9,7 @@ import '../reader/epub_reader_screen.dart';
 import '../reader/reader_screen.dart';
 import '../shelves/shelves_screen.dart';
 import 'book_details_screen.dart';
+import 'quotes_tab_content.dart';
 import 'widgets/book_cover.dart';
 
 /// Tela principal da biblioteca estilo Kindle com modos de visualização e busca.
@@ -31,13 +32,18 @@ class LibraryScreen extends StatefulWidget {
 class _LibraryScreenState extends State<LibraryScreen>
     with SingleTickerProviderStateMixin {
   final TextEditingController _searchController = TextEditingController();
+  final GlobalKey<QuotesTabContentState> _quotesTabKey =
+      GlobalKey<QuotesTabContentState>();
   late final TabController _tabController;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
     _tabController.addListener(() {
+      if (_tabController.index == 2 && !_tabController.indexIsChanging) {
+        _quotesTabKey.currentState?.reload();
+      }
       if (mounted) setState(() {});
     });
   }
@@ -132,8 +138,8 @@ class _LibraryScreenState extends State<LibraryScreen>
               ListTile(
                 leading: Icon(
                   book.isFavorite
-                      ? Icons.bookmark_remove_outlined
-                      : Icons.bookmark_add_outlined,
+                      ? Icons.star_rounded
+                      : Icons.star_border_rounded,
                 ),
                 title: Text(
                   book.isFavorite ? 'Remover dos favoritos' : 'Favoritar',
@@ -247,50 +253,73 @@ class _LibraryScreenState extends State<LibraryScreen>
                       physics: const AlwaysScrollableScrollPhysics(),
                       slivers: <Widget>[
                         SliverToBoxAdapter(
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                _SearchBar(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+                                child: _SearchBar(
                                   controller: _searchController,
                                   onChanged: library.setSearchQuery,
                                 ),
-                                const SizedBox(height: 10),
-                                Row(
+                              ),
+                              SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                padding: const EdgeInsets.symmetric(horizontal: 16),
+                                child: Row(
                                   children: <Widget>[
                                     FilterChip(
-                                      selected: !library.favoritesOnly,
+                                      selected: !library.favoritesOnly &&
+                                          library.selectedGenre == null,
                                       label: Text(
                                         'Todos (${library.allBooks.length})',
                                       ),
-                                      onSelected: (_) =>
-                                          library.setFavoritesOnly(false),
+                                      onSelected: (_) => library.clearFilters(),
                                     ),
                                     const SizedBox(width: 8),
                                     FilterChip(
                                       selected: library.favoritesOnly,
                                       label: const Text('Favoritos'),
-                                      avatar: const Icon(
-                                        Icons.bookmark_outline_rounded,
+                                      avatar: Icon(
+                                        library.favoritesOnly
+                                            ? Icons.star_rounded
+                                            : Icons.star_border_rounded,
                                         size: 16,
                                       ),
-                                      onSelected: (_) => library
-                                          .setFavoritesOnly(!library.favoritesOnly),
+                                      onSelected: (_) => library.setFavoritesOnly(
+                                        !library.favoritesOnly,
+                                      ),
                                     ),
+                                    for (final genre
+                                        in library.availableGenres) ...<Widget>[
+                                      const SizedBox(width: 8),
+                                      FilterChip(
+                                        selected: library.selectedGenre
+                                                ?.toLowerCase() ==
+                                            genre.name.toLowerCase(),
+                                        label: Text(
+                                          '${genre.name} (${genre.count})',
+                                        ),
+                                        onSelected: (_) =>
+                                            library.setSelectedGenre(genre.name),
+                                      ),
+                                    ],
                                   ],
                                 ),
-                                if (library.lastError != null) ...<Widget>[
-                                  const SizedBox(height: 10),
-                                  Text(
+                              ),
+                              if (library.lastError != null)
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                                  child: Text(
                                     library.lastError!,
                                     style: theme.textTheme.bodySmall?.copyWith(
                                       color: colorScheme.error,
                                     ),
                                   ),
-                                ],
-                              ],
-                            ),
+                                ),
+                              const SizedBox(height: 12),
+                            ],
                           ),
                         ),
                         if (books.isEmpty)
@@ -310,21 +339,33 @@ class _LibraryScreenState extends State<LibraryScreen>
                                     ),
                                     const SizedBox(height: 12),
                                     Text(
-                                      library.favoritesOnly
-                                          ? 'Nenhum livro favoritado ainda'
-                                          : 'Nenhum documento encontrado aqui',
+                                      library.selectedGenre != null
+                                          ? 'Nenhum livro encontrado com este gênero'
+                                          : library.favoritesOnly
+                                              ? 'Nenhum livro favoritado ainda'
+                                              : 'Nenhum documento encontrado aqui',
                                       style: theme.textTheme.titleMedium,
                                       textAlign: TextAlign.center,
                                     ),
                                     const SizedBox(height: 6),
                                     Text(
-                                      library.favoritesOnly
-                                          ? 'Marque seus livros preferidos para encontrá-los rápido.'
-                                          : 'Puxe para atualizar ou verifique as pastas configuradas.',
+                                      library.selectedGenre != null
+                                          ? 'Nenhum livro corresponde ao filtro "${library.selectedGenre!}".'
+                                          : library.favoritesOnly
+                                              ? 'Marque seus livros preferidos para encontrá-los rápido.'
+                                              : 'Puxe para atualizar ou verifique as pastas configuradas.',
                                       style: theme.textTheme.bodySmall,
                                       textAlign: TextAlign.center,
                                     ),
-                                    if (!library.favoritesOnly) ...<Widget>[
+                                    if (library.selectedGenre != null ||
+                                        library.favoritesOnly) ...<Widget>[
+                                      const SizedBox(height: 14),
+                                      OutlinedButton.icon(
+                                        onPressed: library.clearFilters,
+                                        icon: const Icon(Icons.filter_alt_off_outlined),
+                                        label: const Text('Limpar filtros'),
+                                      ),
+                                    ] else ...<Widget>[
                                       const SizedBox(height: 14),
                                       OutlinedButton.icon(
                                         onPressed: widget.onOpenFoldersTab,
@@ -415,7 +456,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                       )
                       .toList(growable: false),
                 ),
-              ] else
+              ] else if (_tabController.index == 1)
                 IconButton(
                   tooltip: settings.shelvesGridView
                       ? 'Exibir em lista'
@@ -427,6 +468,12 @@ class _LibraryScreenState extends State<LibraryScreen>
                   ),
                   onPressed: () =>
                       settings.setShelvesGridView(!settings.shelvesGridView),
+                )
+              else
+                IconButton(
+                  tooltip: 'Exportar citações',
+                  icon: const Icon(Icons.ios_share_rounded),
+                  onPressed: () => _quotesTabKey.currentState?.showExportSheet(),
                 ),
             ],
             bottom: TabBar(
@@ -434,6 +481,7 @@ class _LibraryScreenState extends State<LibraryScreen>
               tabs: const <Widget>[
                 Tab(text: 'Livros'),
                 Tab(text: 'Prateleiras'),
+                Tab(text: 'Citações'),
               ],
             ),
           ),
@@ -442,6 +490,11 @@ class _LibraryScreenState extends State<LibraryScreen>
             children: <Widget>[
               booksTab,
               ShelvesTabContent(
+                settingsController: settings,
+                libraryController: library,
+              ),
+              QuotesTabContent(
+                key: _quotesTabKey,
                 settingsController: settings,
                 libraryController: library,
               ),
@@ -716,7 +769,7 @@ class _BookGridTile extends StatelessWidget {
                         shape: BoxShape.circle,
                       ),
                       child: Icon(
-                        Icons.bookmark_rounded,
+                        Icons.star_rounded,
                         size: 14,
                         color: colorScheme.primary,
                       ),
@@ -811,8 +864,8 @@ class _BookCompactTile extends StatelessWidget {
           onPressed: onToggleFavorite,
           icon: Icon(
             book.isFavorite
-                ? Icons.bookmark_rounded
-                : Icons.bookmark_border_rounded,
+                ? Icons.star_rounded
+                : Icons.star_border_rounded,
           ),
         ),
       ),
@@ -907,8 +960,8 @@ class _BookDetailedTile extends StatelessWidget {
                 onPressed: onToggleFavorite,
                 icon: Icon(
                   book.isFavorite
-                      ? Icons.bookmark_rounded
-                      : Icons.bookmark_border_rounded,
+                      ? Icons.star_rounded
+                      : Icons.star_border_rounded,
                 ),
               ),
             ],

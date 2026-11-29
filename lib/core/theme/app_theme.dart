@@ -274,6 +274,7 @@ abstract final class AppTheme {
     );
 
     return base.copyWith(
+      chipTheme: base.chipTheme.copyWith(showCheckmark: false),
       appBarTheme: AppBarTheme(
         backgroundColor: scaffoldBg,
         foregroundColor: colorScheme.onSurface,

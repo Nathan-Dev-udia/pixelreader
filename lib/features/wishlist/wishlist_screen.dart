@@ -230,8 +230,10 @@ class _WishlistScreenState extends State<WishlistScreen>
                         FilterChip(
                           selected: _favoritesOnly,
                           label: const Text('Favoritos'),
-                          avatar: const Icon(
-                            Icons.favorite_border_rounded,
+                          avatar: Icon(
+                            _favoritesOnly
+                                ? Icons.star_rounded
+                                : Icons.star_border_rounded,
                             size: 16,
                           ),
                           onSelected: (_) => setState(
@@ -261,7 +263,9 @@ class _WishlistScreenState extends State<WishlistScreen>
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Icon(
-                            Icons.favorite_outline_rounded,
+                            _favoritesOnly
+                                ? Icons.star_border_rounded
+                                : Icons.favorite_outline_rounded,
                             size: 36,
                             color: colorScheme.primary,
                           ),
@@ -279,7 +283,7 @@ class _WishlistScreenState extends State<WishlistScreen>
                         const SizedBox(height: 8),
                         Text(
                           _favoritesOnly
-                              ? 'Marque seus livros preferidos com o coração para vê-los aqui.'
+                              ? 'Marque seus livros preferidos com a estrela para vê-los aqui.'
                               : 'Pesquise livros online para guardar títulos que você quer baixar ou ler no futuro.',
                           style: theme.textTheme.bodySmall,
                           textAlign: TextAlign.center,
@@ -548,8 +552,8 @@ class _WishlistGridTile extends StatelessWidget {
                       ),
                       child: Icon(
                         item.isFavorite
-                            ? Icons.favorite_rounded
-                            : Icons.favorite_border_rounded,
+                            ? Icons.star_rounded
+                            : Icons.star_border_rounded,
                         size: 16,
                         color: item.isFavorite
                             ? colorScheme.secondary
@@ -1238,8 +1242,8 @@ class _WishlistItemDetailSheet extends StatelessWidget {
                             .toggleWishlistFavorite(activeItem),
                         icon: Icon(
                           activeItem.isFavorite
-                              ? Icons.favorite_rounded
-                              : Icons.favorite_border_rounded,
+                              ? Icons.star_rounded
+                              : Icons.star_border_rounded,
                         ),
                         label: Text(
                           activeItem.isFavorite ? 'Favoritado' : 'Favoritar',

@@ -808,6 +808,15 @@ class AppDatabase {
     );
   }
 
+  Future<List<BookQuote>> getAllQuotes() async {
+    final db = await database;
+    final rows = await db.query(
+      _quotesTable,
+      orderBy: 'created_at DESC',
+    );
+    return rows.map(BookQuote.fromMap).toList(growable: false);
+  }
+
   Future<List<BookQuote>> getQuotesForBook(
     String bookPath, {
     String? fingerprint,

@@ -109,8 +109,8 @@ class ReadingNowScreen extends StatelessWidget {
               ListTile(
                 leading: Icon(
                   book.isFavorite
-                      ? Icons.bookmark_remove_outlined
-                      : Icons.bookmark_add_outlined,
+                      ? Icons.star_rounded
+                      : Icons.star_border_rounded,
                 ),
                 title: Text(
                   book.isFavorite ? 'Remover dos favoritos' : 'Favoritar',

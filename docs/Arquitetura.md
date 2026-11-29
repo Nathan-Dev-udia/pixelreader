@@ -6,7 +6,7 @@ Arquitetura modular organizada por responsabilidade, pensada para inicializaçã
 
 ```text
 android/app/src/main/kotlin/com/example/pixelreader/
-├── MainActivity.kt                  # MethodChannel / EventChannel (TTS e instalador de APK)
+├── MainActivity.kt                  # MethodChannel / EventChannel (TTS, teclas de volume e instalador de APK)
 └── TtsPlaybackService.kt            # ForegroundService Android + MediaSession + AudioFocus + TTS/MediaPlayer
 
 lib/
@@ -29,29 +29,33 @@ lib/
 │   │   ├── cover_service.dart           # Geração lazy de capas com fila sequencial e cache JPEG
 │   │   ├── dictionary_service.dart      # Lookup gratuito (Wikcionário PT + Free Dictionary API EN)
 │   │   ├── edge_tts_client.dart         # Cliente WebSocket Microsoft Edge Neural (Sec-MS-GEC v2)
-│   │   ├── epub_parser.dart             # Parser leve de EPUB em Isolate (capítulos, sumário e capa)
+│   │   ├── epub_parser.dart             # Parser leve de EPUB em Isolate (capítulos, imagens embutidas, sumário e capa)
 │   │   ├── file_fingerprint.dart        # Assinatura SHA-256 parcial para rastrear arquivos movidos
 │   │   ├── folder_picker_service.dart   # Seletor de pastas (SAF -> caminho local)
 │   │   ├── google_drive_service.dart    # Cliente Drive REST API / appDataFolder (preparado para etapa futura)
 │   │   ├── permission_service.dart      # Permissões de armazenamento Android
 │   │   ├── piper_voice_manager.dart     # Gerenciador/síntese Piper Neural offline via sherpa_onnx
+│   │   ├── quotes_export_service.dart   # Formatação/agrupamento de citações para Texto e Markdown
 │   │   ├── settings_service.dart        # Persistência via SharedPreferences
 │   │   ├── storage_scanner.dart         # Varredura de pastas (.pdf e .epub) em Isolate (compute)
+│   │   ├── translation_service.dart     # Tradutor gratuito online (Google Translate + MyMemory fallback)
 │   │   ├── tts_service.dart             # Bridge Flutter <-> TtsPlaybackService + síntese Edge/Piper
-│   │   └── tts_text_chunker.dart        # Segmentação de parágrafos em trechos faláveis
+│   │   ├── tts_text_chunker.dart        # Segmentação de parágrafos em trechos faláveis
+│   │   └── volume_key_service.dart      # Interceptação opcional dos botões físicos de volume para virar páginas
 │   └── theme/
-│       ├── app_theme.dart               # Temas Claro/Escuro e ReadingTheme (Dia, Sépia, Noite, Console)
+│       ├── app_theme.dart               # Temas Sistema/Dia/Papel/Escuro, chipTheme sem checkmark e ReadingTheme
 │       └── paper_texture_overlay.dart   # Textura sutil de papel na interface
 ├── controllers/
-│   ├── library_controller.dart          # Estado do acervo, filtros, ordenação, reset/ocultar/deletar e anotações
+│   ├── library_controller.dart          # Estado do acervo, busca, filtro por favoritos/gênero, ordenação e estantes
 │   └── settings_controller.dart         # Estado de pastas monitoradas, tipografia, temas e voz/ritmo TTS
 └── features/
     ├── home/
-    │   ├── home_shell.dart              # Navegação inferior principal (Lendo Agora, Biblioteca, Estantes, Desejos, Ajustes)
+    │   ├── home_shell.dart              # Navegação inferior (Lendo Agora, Biblioteca, Quero ler, Ajustes) e sync TTS contínuo
     │   └── reading_now_screen.dart      # Visão dedicada aos livros em leitura ativa
     ├── library/
-    │   ├── book_details_screen.dart     # Sinopse, metadados online, capas, marcadores, citações e ações de arquivo
-    │   ├── library_screen.dart          # Catálogo principal, busca, ordenação, filtros e 3 layouts
+    │   ├── book_details_screen.dart     # Sinopse limpa, metadados online, capas, marcadores, citações e ações de arquivo
+    │   ├── library_screen.dart          # Abas Livros, Prateleiras e Citações; busca, filtro por gênero e 3 layouts
+    │   ├── quotes_tab_content.dart      # Aba global de citações com busca, filtros por livro/cor e exportação .md/.txt
     │   └── widgets/
     │       └── book_cover.dart          # Capa sob demanda com cacheWidth reduzido e fallback tipográfico
     ├── shelves/
@@ -63,7 +67,7 @@ lib/
     ├── drive/
     │   └── drive_tab_content.dart       # UI preparada para etapa futura de Google Drive (atualmente oculta)
     ├── reader/
-    │   ├── epub_paginator.dart          # Paginação horizontal por tela para capítulos EPUB
+    │   ├── epub_paginator.dart          # Paginação horizontal segura por tela (incluindo blocos de imagem) para EPUB
     │   ├── epub_reader_screen.dart      # Leitor paginado EPUB (deslize 3D opcional, seleção, TTS, busca)
     │   ├── jump_history.dart            # Pilha de histórico de saltos entre páginas/capítulos
     │   ├── pdf_reflow_formatter.dart    # Reflow para PDF com decomposição de ligaduras e des-hifenização
@@ -78,11 +82,12 @@ lib/
     │       ├── reader_page_turn_transition.dart # Transição 3D de folha virando para EPUB e PDF Reflow
     │       ├── reader_search_bar.dart           # Barra de busca e lista de ocorrências
     │       ├── reader_thumbnails_sheet.dart     # Grade de miniaturas de páginas
-    │       └── reader_tts_bar.dart              # Miniplayer TTS e seletor de vozes organizado por idioma/motor
+    │       ├── reader_tts_bar.dart              # Miniplayer TTS e seletor de vozes organizado por idioma/motor
+    │       └── translation_sheet.dart           # Modal de tradução de trechos com seletor de idioma destino
     ├── settings/
     │   └── settings_screen.dart         # Temas, cache, gerenciamento de reset e checagem de atualizações
     └── update/
-        └── app_update_dialog.dart       # Diálogo de nova versão e progresso de download do APK
+        └── app_update_dialog.dart       # Diálogo de nova versão, limpeza de release notes e download do APK
 ```
 
 ## Decisões Técnicas e Otimizações
@@ -92,4 +97,5 @@ lib/
 3. **Processamento pesado fora da UI:** `StorageScanner`, `EpubParser`, decodificação/compressão JPEG em `CoverService` e inferência offline `sherpa_onnx` (`PiperVoiceManager`) utilizam `Isolate`/`compute`, evitando engasgos de scroll ou animações.
 4. **Capas sob demanda com fila:** `CoverService` gera miniaturas reduzidas (`240px`) em fila sequencial, pausa automaticamente enquanto o leitor está em uso e salva em `ApplicationSupportDirectory/covers/`.
 5. **Gestos vs. seleção de texto no EPUB:** `ReaderSelectableRegion` encapsula `SelectionArea` fora do `PageView.builder` com rastreamento leve em `Listener` (`onShortTapUp`), garantindo que o deslize horizontal para virar página não seja sequestrado por recognizers internos do `SelectableRegion`, mantendo o toque longo para selecionar texto, grifar ou consultar o dicionário.
-6. **TTS multi-motor em segundo plano:** `TtsPlaybackService.kt` gerencia `ForegroundService`, `MediaSessionCompat` e foco de áudio no Android. Vozes do sistema usam `android.speech.tts.TextToSpeech` diretamente no serviço; vozes Microsoft Edge Neural e Piper Neural são sintetizadas sob demanda (com prefetch do próximo trecho) e reproduzidas via `MediaPlayer`.
+6. **TTS multi-motor em segundo plano:** `TtsPlaybackService.kt` gerencia `ForegroundService`, `MediaSessionCompat` e foco de áudio no Android. Vozes do sistema usam `android.speech.tts.TextToSpeech` diretamente no serviço; vozes Microsoft Edge Neural e Piper Neural são sintetizadas sob demanda (com prefetch do próximo trecho) e reproduzidas via `MediaPlayer`. Enquanto o usuário ouve fora da tela do leitor, `HomeShell` persiste continuamente o progresso da página no banco local.
+7. **Estabilidade de paginação e imagens no modo leitura:** `EpubParser` preserva blocos de imagens embutidas e `EpubPaginator` mantém capítulos e imagens paginados com transição 3D física (`ReaderPageTurnTransition`), bloqueando as margens seguras (`MediaQuery.viewPadding`) no EPUB para que abrir/ocultar o menu não desloque a diagramação da página.

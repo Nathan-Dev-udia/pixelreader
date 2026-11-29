@@ -8,9 +8,9 @@ Registro vivo do que o aplicativo já entrega até o momento.
 - [x] Documentação viva em `docs/` ([Arquitetura.md](Arquitetura.md), [Pendencias.md](Pendencias.md), [Funcionalidades.md](Funcionalidades.md)).
 - [x] Arquitetura modular (`models`, `core/database`, `core/services`, `core/theme`, `controllers`, `features`) com ponte nativa Android (`MainActivity.kt` e `TtsPlaybackService.kt`).
 - [x] Banco de dados SQLite local (`pixelreader.db`, versão 8) com sincronização transacional em lote e tabelas para livros, estantes, desejos, marcadores (`book_bookmarks`) e citações/destaques (`book_quotes`).
-- [x] Identidade visual estilo papel digital com temas **Papel (Claro)**, **Escuro** e opção de seguir o sistema, incluindo textura sutil (`PaperTextureOverlay`).
-- [x] Pipeline no GitHub Actions (`.github/workflows/release-apk.yml`) gerando APK `arm64` assinado por push na branch `main`.
-- [x] Verificação automática e manual de atualizações via GitHub Releases (`AppUpdateService` e `AppUpdateDialog`), com download e instalação direta do APK no app.
+- [x] Identidade visual com temas **Sistema**, **Dia** (branco limpo), **Papel** e **Escuro**, incluindo textura sutil (`PaperTextureOverlay`) e chips/botões segmentados sem checkmark visual.
+- [x] Pipeline no GitHub Actions (`.github/workflows/release-apk.yml`) gerando APK `arm64` assinado por push na branch `main` e publicando notas legíveis a partir de `docs/Novidades.md`.
+- [x] Verificação automática e manual de atualizações via GitHub Releases (`AppUpdateService` e `AppUpdateDialog`), com formatação limpa das novidades e download/instalação direta do APK no app.
 
 ## Biblioteca, Pastas e Gerenciamento
 
@@ -22,9 +22,10 @@ Registro vivo do que o aplicativo já entrega até o momento.
 - [x] Geração lazy de capas (página 1 de PDFs e capa embutida de EPUBs) com fila sequencial e cache JPEG em disco.
 - [x] Aba **Lendo Agora** e card de retomada rápida com barra de progresso.
 - [x] Abas de **Estantes** (organização personalizada com mosaico de capas) e **Lista de Desejos** com capas e metadados.
-- [x] Busca por título/pasta, filtro de favoritos e ordenação (Recentes, Título A-Z, Mais novos).
+- [x] Busca por título/pasta/gênero, filtros por favoritos (ícone de estrela) e por **gênero** com contagem automática, além de ordenação (Recentes, Título A-Z, Mais novos).
+- [x] Aba **Citações** na Biblioteca reunindo citações e notas de todos os livros, com busca, filtros por livro/cor, salto direto à página, edição/exclusão e exportação para texto simples ou Markdown.
 - [x] Modos de visualização da biblioteca: **Grade**, **Resumida** e **Completa**.
-- [x] Tela de **Detalhes do livro** com autor, ano de lançamento, avaliação, sinopse, busca online via **Apple Books + Google Books + Open Library**, download de **capas alternativas** offline e acesso a marcadores e citações do livro.
+- [x] Tela de **Detalhes do livro** com autor, ano de lançamento, avaliação, sinopse com limpeza de entidades HTML, busca online via **Apple Books + Google Books + Open Library**, download de **capas alternativas** offline e acesso a marcadores e citações do livro.
 
 ## Leitor de PDF
 
@@ -35,26 +36,28 @@ Registro vivo do que o aplicativo já entrega até o momento.
 - [x] **Miniaturas de páginas** em grade para navegação visual rápida em documentos longos.
 - [x] **Busca interna** no texto do PDF com destaque direto na página, navegação entre ocorrências e lista com trecho de contexto.
 - [x] **Histórico de saltos** com botão flutuante para voltar rapidamente à página anterior após pular via sumário, miniaturas, busca ou links internos.
-- [x] **Modo Leitura (Reflow) opcional para PDF:** extrai texto corrido mantendo o **Modo Documento** como padrão, com navegação por deslize lateral, normalização de ligaduras tipográficas (`ﬁ`, `ﬂ`, `ﬀ`, `ﬃ`, `ﬄ`, `ﬅ`, `ﬆ`) e seleção de texto para destaque ou dicionário.
+- [x] **Modo Leitura (Reflow) opcional para PDF:** extrai texto corrido mantendo o **Modo Documento** como padrão, exibindo páginas com imagens embutidas, navegação por deslize lateral, normalização de ligaduras tipográficas (`ﬁ`, `ﬂ`, `ﬀ`, `ﬃ`, `ﬄ`, `ﬅ`, `ﬆ`) e seleção de texto para destaque, tradução ou dicionário.
 - [x] Temas de leitura aplicados no leitor: **Dia**, **Sépia**, **Noite** e **Console**.
 - [x] Botão para favoritar documento e seletor de orientação explícita (Rotação livre, Retrato, Paisagem Esquerda ou Paisagem Direita), ajustando automaticamente a largura da página no modo documento.
+- [x] Barra superior simplificada com acesso rápido para **Marcar página** (com confirmação visual), **Buscar** e **Miniaturas/Sumário**, movendo ações secundárias para o menu `⋮`.
+- [x] Navegação pelos botões físicos de volume quando os menus do leitor estiverem fechados.
 
 ## Leitor de EPUB
 
-- [x] Parser leve de EPUB em `Isolate` separado (capítulos, entidades HTML/acentos, itálico/negrito, citações, sumário e capa embutida).
-- [x] Leitura paginada em tela cheia com **deslize horizontal** entre páginas e capítulos, toque nas bordas/centro e retomada automática na página exata onde o usuário parou.
-- [x] Painel **`Aa` (Fonte e Layout)** compartilhado com o Modo Leitura do PDF: 7 fontes offline (`Serifa`, `Literária`, `Clássica`, `Slab`, `Sem Serifa`, `Lato`, `Mono`), tamanho de fonte, espaçamento entre linhas e parágrafos, margens (`Estreita`, `Média`, `Larga`), alinhamento (`Justificado` / `À esquerda`), cor da página e toggle **Animação de página** (transição 3D simulando folha virando).
+- [x] Parser leve de EPUB em `Isolate` separado (capítulos, entidades HTML/acentos, itálico/negrito, citações, imagens embutidas/capas, sumário e capa).
+- [x] Leitura paginada em tela cheia com **deslize horizontal** entre páginas e capítulos, toque nas bordas/centro, layout preservado ao abrir/fechar menus e retomada automática na página exata onde o usuário parou.
+- [x] Painel **`Aa` (Fonte e Layout)** compartilhado com o Modo Leitura do PDF: 7 fontes offline (`Serifa`, `Literária`, `Clássica`, `Slab`, `Sem Serifa`, `Lato`, `Mono`), tamanho de fonte, espaçamento entre linhas e parágrafos, margens (`Estreita`, `Média`, `Larga`), alinhamento (`Justificado` / `À esquerda`), cor da página e toggle **Animação de página** (transição 3D física simulando dobra real da folha).
 - [x] Sumário de capítulos, busca textual em todo o livro com trecho de contexto e histórico de saltos.
 
-## Marcadores, Citações e Dicionário
+## Marcadores, Citações, Tradução e Dicionário
 
 - [x] **Marcadores de página/capítulo:** alternância rápida no leitor, listagem em painel unificado do livro (`ReaderAnnotationsSheet`) e acesso pela tela de detalhes.
-- [x] **Destaques e Citações com notas:** seleção de texto nativa nos leitores EPUB e PDF Reflow (`ReaderSelectableRegion`) com ação **"Destacar / Citar"**, 4 cores de destaque (`HighlightColor`), nota opcional, realce visual inline no texto e edição/exclusão.
-- [x] **Dicionário gratuito integrado:** ação **"Significado"** ao selecionar uma palavra ou atalho **"Dicionário"** no menu `⋮`, consultando o Wikcionário em português (`pt.wiktionary.org`) com fallback em inglês (`api.dictionaryapi.dev`) via `DictionaryService`.
+- [x] **Destaques e Citações com notas:** seleção de texto nativa nos leitores EPUB e PDF Reflow (`ReaderSelectableRegion`) com ação **"Destacar / Citar"**, 4 cores de destaque (`HighlightColor`), nota opcional, realce visual inline no texto, gerenciamento centralizado na aba **Citações** da Biblioteca e exportação em Texto/Markdown.
+- [x] **Dicionário e Tradutor gratuitos integrados:** ação **"Significado"** (Wikcionário PT + Free Dictionary API EN) e **"Traduzir"** (`TranslationService`) diretamente na seleção de texto e no menu `⋮` do leitor.
 
 ## Leitura em Voz Alta (TTS Multi-Motor em Segundo Plano)
 
-- [x] Serviço nativo em primeiro plano no Android (`TtsPlaybackService.kt`) com notificação de mídia, suporte a tela bloqueada, pausa automática por perda de foco de áudio ou desconexão de fone.
+- [x] Serviço nativo em primeiro plano no Android (`TtsPlaybackService.kt`) com notificação de mídia, suporte a tela bloqueada, pausa automática por perda de foco de áudio ou desconexão de fone, salvamento contínuo da página em segundo plano e salto automático em páginas que contêm apenas imagens.
 - [x] Barra compacta de controle no leitor (`ReaderTtsBar`) com trecho anterior/próximo, play/pause, velocidade, progresso e preservação da barra em caso de erro de rede/síntese para permitir retry ou troca imediata de voz.
 - [x] Seletor **`Vozes e ritmo`** (acessível pelo player e pelo menu `⋮` do leitor) organizado por idioma (`Português (BR)`, `Português (PT)`, `Inglês`, `Espanhol`, `Outros`) com 3 motores:
   - **Microsoft Edge Neural (Online):** síntese via WebSocket com catálogo curado e aviso de requisito de internet.
