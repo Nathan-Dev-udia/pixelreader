@@ -17,13 +17,17 @@ String formatReleaseNotesForDisplay(String raw) {
     ).hasMatch(trimmed)) {
       continue;
     }
-    if (RegExp(r'^#{1,3}\s*').hasMatch(trimmed)) {
-      trimmed = trimmed.replaceFirst(RegExp(r'^#{1,3}\s*'), '');
-    }
-    trimmed = trimmed.replaceAll('**', '');
+    trimmed = trimmed.replaceFirst(RegExp(r'^#{1,6}\s*'), '');
+    trimmed = trimmed.replaceFirst(RegExp(r'^>\s*'), '');
+    trimmed = trimmed.replaceAllMapped(
+      RegExp(r'\[([^\]]+)\]\((?:[^)]+)\)'),
+      (match) => match.group(1)!,
+    );
+    trimmed = trimmed.replaceAll('**', '').replaceAll('`', '');
     if (trimmed.startsWith('- ') || trimmed.startsWith('* ')) {
       trimmed = '• ${trimmed.substring(2).trim()}';
     }
+    trimmed = trimmed.trim();
     if (trimmed.isNotEmpty) {
       cleaned.add(trimmed);
     }

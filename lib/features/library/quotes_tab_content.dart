@@ -38,6 +38,7 @@ class QuotesTabContentState extends State<QuotesTabContent> {
 
   List<BookQuote> _quotes = const <BookQuote>[];
   bool _isLoading = true;
+  bool _hasLoadedOnce = false;
   String? _loadError;
   HighlightColor? _selectedColor;
   String? _selectedBookKey;
@@ -58,7 +59,7 @@ class QuotesTabContentState extends State<QuotesTabContent> {
 
   /// Recarrega todas as citações salvas no banco local.
   Future<void> reload() async {
-    if (mounted && _quotes.isEmpty) {
+    if (mounted && !_hasLoadedOnce) {
       setState(() {
         _isLoading = true;
         _loadError = null;
@@ -70,12 +71,14 @@ class QuotesTabContentState extends State<QuotesTabContent> {
       setState(() {
         _quotes = quotes;
         _isLoading = false;
+        _hasLoadedOnce = true;
         _loadError = null;
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
+        _hasLoadedOnce = true;
         _loadError = 'Não foi possível carregar as citações: $error';
       });
     }

@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:pixelreader/app.dart';
 import 'package:pixelreader/controllers/library_controller.dart';
 import 'package:pixelreader/controllers/settings_controller.dart';
+import 'package:pixelreader/core/database/app_database.dart';
 import 'package:pixelreader/core/services/app_update_service.dart';
 import 'package:pixelreader/core/services/book_metadata_service.dart';
 import 'package:pixelreader/core/services/dictionary_service.dart';
@@ -69,6 +70,9 @@ class _MemoryLibraryController extends LibraryController {
     String? author,
     String? synopsis,
     String? genre,
+    String? series,
+    double? seriesIndex,
+    bool clearSeries = false,
     int? publishedYear,
     double? rating,
     int? ratingsCount,
@@ -82,6 +86,49 @@ class _MemoryLibraryController extends LibraryController {
   }) async {
     lastClearedMetadataPath = path;
   }
+}
+
+class _FakeShelfDatabase implements AppDatabase {
+  final List<({int shelfId, List<String> paths})> reorders =
+      <({int shelfId, List<String> paths})>[];
+  List<Book> books = const <Book>[];
+  List<Shelf> shelves = const <Shelf>[];
+  Map<int, List<String>> memberships = <int, List<String>>{};
+
+  @override
+  Future<List<Book>> getAllBooks() async => books;
+
+  @override
+  Future<List<Shelf>> getAllShelves() async => shelves;
+
+  @override
+  Future<Map<int, List<String>>> getAllShelfMemberships() async => memberships;
+
+  @override
+  Future<List<WishlistItem>> getAllWishlistItems() async =>
+      const <WishlistItem>[];
+
+  @override
+  Future<List<WishlistFolder>> getAllWishlistFolders() async =>
+      const <WishlistFolder>[];
+
+  @override
+  Future<Map<int, Set<int>>> getAllWishlistFolderMemberships() async =>
+      <int, Set<int>>{};
+
+  @override
+  Future<void> reorderShelfBooks({
+    required int shelfId,
+    required List<String> orderedBookPaths,
+  }) async {
+    reorders.add((
+      shelfId: shelfId,
+      paths: List<String>.from(orderedBookPaths),
+    ));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -2288,6 +2335,197 @@ void main() {
       expect(AppTheme.light().chipTheme.showCheckmark, isFalse);
       expect(AppTheme.day().chipTheme.showCheckmark, isFalse);
       expect(AppTheme.dark().chipTheme.showCheckmark, isFalse);
+    });
+
+    test('formatPdfTextForReflow corrige ligaduras quebradas e remove rodape .indd', () {
+      const raw = '''
+sombras fl oresciam sobre a geada até que... fi nalmente...
+
+O rosto marrom- -claro sob a luz in\u001Fcandescente e in\uE001candescente.
+
+Ele se impeliu para a frente, sua arma bloqueando o que teria sido um golpe MIOL O_AGuerraDosFracoes_155x230mm_PxB_v3. indd 9 IOLO_AGuerraDosFracoes_155x230m m_PxB_v3.indd 9 14/05/2024 17:40 4/05/2024 17:40
+''';
+      final paragraphs = formatPdfTextForReflow(raw);
+      expect(paragraphs.length, 3);
+      expect(paragraphs[0], contains('floresciam'));
+      expect(paragraphs[0], contains('finalmente'));
+      expect(paragraphs[1], contains('marrom-claro'));
+      expect(paragraphs[1], contains('incandescente e incandescente'));
+      expect(
+        paragraphs[2],
+        'Ele se impeliu para a frente, sua arma bloqueando o que teria sido um golpe',
+      );
+    });
+
+    test('computeLandscapeCropScale calcula zoom para recortar margens laterais', () {
+      final padded = computeLandscapeCropScale(
+        pageWidth: 600,
+        contentLeft: 80,
+        contentRight: 520,
+      );
+      expect(padded, greaterThan(1.2));
+      expect(padded, lessThanOrEqualTo(1.35));
+
+      final fullBleed = computeLandscapeCropScale(
+        pageWidth: 600,
+        contentLeft: 0,
+        contentRight: 600,
+      );
+      expect(fullBleed, 1.0);
+
+      final scannedPage = computeLandscapeCropScale(pageWidth: 600);
+      expect(scannedPage, 1.12);
+    });
+
+    test('LibraryController preserva ordem personalizada de livros na prateleira', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final settings = SettingsController(await SettingsService.create());
+      final db = _FakeShelfDatabase()
+        ..books = const <Book>[
+          Book(
+            path: '/books/a.pdf',
+            title: 'Livro A',
+            folderPath: '/books',
+            fileSize: 100,
+            modifiedAt: 1,
+          ),
+          Book(
+            path: '/books/b.pdf',
+            title: 'Livro B',
+            folderPath: '/books',
+            fileSize: 100,
+            modifiedAt: 2,
+          ),
+          Book(
+            path: '/books/c.pdf',
+            title: 'Livro C',
+            folderPath: '/books',
+            fileSize: 100,
+            modifiedAt: 3,
+          ),
+        ]
+        ..shelves = const <Shelf>[
+          Shelf(id: 1, name: 'Favoritas', createdAt: 1),
+        ]
+        ..memberships = <int, List<String>>{
+          1: <String>['/books/a.pdf', '/books/b.pdf', '/books/c.pdf'],
+        };
+
+      final controller = LibraryController(settings: settings, database: db);
+      await controller.initialize();
+
+      expect(
+        controller.booksInShelf(1).map((b) => b.title).toList(),
+        <String>['Livro A', 'Livro B', 'Livro C'],
+      );
+
+      await controller.reorderBooksInShelf(shelfId: 1, oldIndex: 2, newIndex: 0);
+
+      expect(
+        controller.booksInShelf(1).map((b) => b.title).toList(),
+        <String>['Livro C', 'Livro A', 'Livro B'],
+      );
+      expect(db.reorders.length, 1);
+      expect(
+        db.reorders.single.paths,
+        <String>['/books/c.pdf', '/books/a.pdf', '/books/b.pdf'],
+      );
+    });
+
+    test('formatReleaseNotesForDisplay remove marcadores Markdown extras', () {
+      const raw = '''
+# Novidades desta versão
+> Destaque de leitura
+- **Aba global de Citações** com exportação em `.md` e [saiba mais](https://example.com)
+**Full Changelog**: https://github.com/user/repo/compare/v1...v2
+''';
+      final cleaned = formatReleaseNotesForDisplay(raw);
+      expect(cleaned, isNot(contains('#')));
+      expect(cleaned, isNot(contains('**')));
+      expect(cleaned, isNot(contains('`')));
+      expect(cleaned, isNot(contains('https://')));
+      expect(cleaned, isNot(contains('> ')));
+      expect(cleaned, contains('Novidades desta versão'));
+      expect(cleaned, contains('Destaque de leitura'));
+      expect(
+        cleaned,
+        contains(
+          '• Aba global de Citações com exportação em .md e saiba mais',
+        ),
+      );
+    });
+
+    test('extractBookSeries detecta serie e numero em multiplos padroes', () {
+      final got = extractBookSeries(
+        title: 'A Guerra dos Tronos (As Crônicas de Gelo e Fogo, Livro 1)',
+      );
+      expect(got.series, 'As Crônicas de Gelo e Fogo');
+      expect(got.seriesIndex, 1.0);
+
+      final saxonPt = extractBookSeries(
+        title: 'O Último Reino: Vol. 1 da série Crônicas Saxônicas',
+      );
+      expect(saxonPt.series, 'Crônicas Saxônicas');
+      expect(saxonPt.seriesIndex, 1.0);
+
+      final openLib = extractBookSeries(
+        title: 'The Last Kingdom',
+        subjects: const <String>['Fiction', 'series:The_Saxon_Stories'],
+      );
+      expect(openLib.series, 'The Saxon Stories');
+      expect(openLib.seriesIndex, isNull);
+
+      final google = extractBookSeries(
+        title: 'A Tormenta de Espadas',
+        subtitle: 'As Crônicas de Gelo e Fogo, Livro 3',
+        googleSeriesInfo: const <String, dynamic>{
+          'volumeSeries': <Map<String, dynamic>>[
+            <String, dynamic>{'orderNumber': 3},
+          ],
+        },
+      );
+      expect(google.series, 'As Crônicas de Gelo e Fogo');
+      expect(google.seriesIndex, 3.0);
+    });
+
+    test('Book serializa serie e formata formattedSeries corretamente', () {
+      const wholeBook = Book(
+        path: '/books/got1.epub',
+        title: 'A Guerra dos Tronos',
+        folderPath: '/books',
+        fileSize: 1024,
+        modifiedAt: 1000,
+        series: 'As Crônicas de Gelo e Fogo',
+        seriesIndex: 1.0,
+      );
+      expect(wholeBook.formattedSeries, 'As Crônicas de Gelo e Fogo • Livro 1');
+      expect(wholeBook.hasCustomMetadata, isTrue);
+
+      final restored = Book.fromMap(wholeBook.toMap());
+      expect(restored.series, 'As Crônicas de Gelo e Fogo');
+      expect(restored.seriesIndex, 1.0);
+      expect(restored.formattedSeries, 'As Crônicas de Gelo e Fogo • Livro 1');
+
+      const novella = Book(
+        path: '/books/got15.epub',
+        title: 'Conto Intermediário',
+        folderPath: '/books',
+        fileSize: 512,
+        modifiedAt: 2000,
+        series: 'As Crônicas de Gelo e Fogo',
+        seriesIndex: 1.5,
+      );
+      expect(novella.formattedSeries, 'As Crônicas de Gelo e Fogo • Livro 1.5');
+
+      const noIndex = Book(
+        path: '/books/saxon.epub',
+        title: 'O Último Reino',
+        folderPath: '/books',
+        fileSize: 512,
+        modifiedAt: 3000,
+        series: 'Crônicas Saxônicas',
+      );
+      expect(noIndex.formattedSeries, 'Crônicas Saxônicas');
     });
   });
 }

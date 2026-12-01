@@ -54,6 +54,8 @@ class BookMetadataCandidate {
     this.author,
     this.synopsis,
     this.genre,
+    this.series,
+    this.seriesIndex,
     this.publishedYear,
     this.rating,
     this.ratingsCount,
@@ -67,6 +69,8 @@ class BookMetadataCandidate {
   final String? author;
   final String? synopsis;
   final String? genre;
+  final String? series;
+  final double? seriesIndex;
   final int? publishedYear;
   final double? rating;
   final int? ratingsCount;
@@ -140,6 +144,10 @@ List<BookMetadataCandidate> parseAppleBooksResponse(
         ? cleanHtmlSynopsis(rawDescription)
         : null;
     final genre = _extractGenres(rawItem['genres'], language: language);
+    final extractedSeries = extractBookSeries(
+      title: title,
+      subjects: rawItem['genres'] as List<dynamic>?,
+    );
 
     final publishedYear = _parseYear(rawItem['releaseDate'] as String?);
     final rating = (rawItem['averageUserRating'] as num?)?.toDouble();
@@ -158,6 +166,8 @@ List<BookMetadataCandidate> parseAppleBooksResponse(
         author: author,
         synopsis: (synopsis != null && synopsis.isNotEmpty) ? synopsis : null,
         genre: genre,
+        series: extractedSeries.series,
+        seriesIndex: extractedSeries.seriesIndex,
         publishedYear: publishedYear,
         rating: rating,
         ratingsCount: ratingsCount,
@@ -206,6 +216,13 @@ List<BookMetadataCandidate> parseGoogleBooksResponse(String body) {
     final language =
         (rawLanguage != null && rawLanguage.isNotEmpty) ? rawLanguage : null;
     final genre = _extractGenres(info['categories'], language: 'pt');
+    final subtitle = (info['subtitle'] as String?)?.trim();
+    final extractedSeries = extractBookSeries(
+      title: title,
+      subtitle: subtitle,
+      subjects: info['categories'] as List<dynamic>?,
+      googleSeriesInfo: info['seriesInfo'] as Map<String, dynamic>?,
+    );
     final publishedYear = _parseYear(info['publishedDate'] as String?);
     final rating = (info['averageRating'] as num?)?.toDouble();
     final ratingsCount = (info['ratingsCount'] as num?)?.toInt();
@@ -230,6 +247,8 @@ List<BookMetadataCandidate> parseGoogleBooksResponse(String body) {
         author: author,
         synopsis: (synopsis != null && synopsis.isNotEmpty) ? synopsis : null,
         genre: genre,
+        series: extractedSeries.series,
+        seriesIndex: extractedSeries.seriesIndex,
         publishedYear: publishedYear,
         rating: rating,
         ratingsCount: ratingsCount,
@@ -287,6 +306,11 @@ List<BookMetadataCandidate> parseOpenLibraryResponse(String body) {
     final workKey =
         (rawKey != null && rawKey.startsWith('/works/')) ? rawKey : null;
     final genre = _extractGenres(doc['subject'], language: 'pt');
+    final extractedSeries = extractBookSeries(
+      title: title,
+      subtitle: (doc['subtitle'] as String?)?.trim(),
+      subjects: doc['subject'] as List<dynamic>?,
+    );
 
     results.add(
       BookMetadataCandidate(
@@ -294,6 +318,8 @@ List<BookMetadataCandidate> parseOpenLibraryResponse(String body) {
         source: 'Open Library',
         author: author,
         genre: genre,
+        series: extractedSeries.series,
+        seriesIndex: extractedSeries.seriesIndex,
         publishedYear: year,
         rating: rating,
         ratingsCount: ratingsCount,
@@ -357,6 +383,151 @@ List<String> extractBookGenres(String? rawGenre) {
     }
   }
   return result;
+}
+
+String? _cleanExtractedSeriesName(String? raw) {
+  if (raw == null) return null;
+  var cleaned = raw.replaceAll('_', ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+  cleaned = cleaned.replaceFirst(
+    RegExp(r'^(?:da série|da saga|da trilogia|of the series|of|de)\s+',
+        caseSensitive: false),
+    '',
+  );
+  cleaned = cleaned
+      .replaceFirst(RegExp(r'^[,;:\-–—\s]+'), '')
+      .replaceFirst(RegExp(r'[,;:\-–—\.\s]+$'), '')
+      .trim();
+  if (cleaned.length < 3 || RegExp(r'^\d+$').hasMatch(cleaned)) {
+    return null;
+  }
+  const ignored = <String>{
+    'edição',
+    'edicao',
+    'edition',
+    'illustrated',
+    'ilustrado',
+    'unabridged',
+    'box',
+  };
+  if (ignored.contains(cleaned.toLowerCase())) return null;
+  return cleaned;
+}
+
+({String? series, double? seriesIndex}) _parseSeriesSegment(String segment) {
+  final text = segment.trim();
+  if (text.isEmpty) return (series: null, seriesIndex: null);
+
+  final afterName = RegExp(
+    r'^(.+?)\s*(?:[,–—:-])?\s*(?:Livro|Book|Vol\.?|Volume|Parte|Part|Tomo|#)\s*(\d+(?:\.\d+)?)$',
+    caseSensitive: false,
+  ).firstMatch(text);
+  if (afterName != null) {
+    final name = _cleanExtractedSeriesName(afterName.group(1));
+    final idx = double.tryParse(afterName.group(2)!);
+    if (name != null) return (series: name, seriesIndex: idx);
+  }
+
+  final beforeName = RegExp(
+    r'^(?:Livro|Book|Vol\.?|Volume|Parte|Part|Tomo|#)\s*(\d+(?:\.\d+)?)\s*(?:da série|da saga|da trilogia|de|of|from|:|[-–—])?\s+(.+)$',
+    caseSensitive: false,
+  ).firstMatch(text);
+  if (beforeName != null) {
+    final idx = double.tryParse(beforeName.group(1)!);
+    final name = _cleanExtractedSeriesName(beforeName.group(2));
+    if (name != null) return (series: name, seriesIndex: idx);
+  }
+
+  return (series: null, seriesIndex: null);
+}
+
+/// Detecta nome de série e número do volume a partir do título, subtítulo,
+/// subjects da Open Library e `seriesInfo` da Google Books API.
+({String? series, double? seriesIndex}) extractBookSeries({
+  String? title,
+  String? subtitle,
+  List<dynamic>? subjects,
+  Map<String, dynamic>? googleSeriesInfo,
+}) {
+  double? googleOrder;
+  if (googleSeriesInfo != null) {
+    final volumeSeries = googleSeriesInfo['volumeSeries'];
+    if (volumeSeries is List && volumeSeries.isNotEmpty) {
+      final first = volumeSeries.first;
+      if (first is Map<String, dynamic>) {
+        googleOrder = (first['orderNumber'] as num?)?.toDouble();
+      }
+    }
+  }
+
+  String? foundSeries;
+  double? foundIndex;
+
+  void adopt(({String? series, double? seriesIndex}) candidate) {
+    if (foundSeries == null && candidate.series != null) {
+      foundSeries = candidate.series;
+      foundIndex ??= candidate.seriesIndex;
+    } else if (foundSeries != null &&
+        foundIndex == null &&
+        candidate.seriesIndex != null) {
+      foundIndex = candidate.seriesIndex;
+    }
+  }
+
+  for (final source in <String?>[title, subtitle]) {
+    if (source == null || source.trim().isEmpty) continue;
+    for (final match in RegExp(r'\(([^()]+)\)').allMatches(source)) {
+      adopt(_parseSeriesSegment(match.group(1)!));
+    }
+    for (final match in RegExp(r'\[([^\[\]]+)\]').allMatches(source)) {
+      adopt(_parseSeriesSegment(match.group(1)!));
+    }
+
+    final ofSeriesMatch = RegExp(
+      r'(?:^|[:–—-])\s*(?:Livro|Book|Vol\.?|Volume|Tomo)\s*(\d+(?:\.\d+)?)\s+(?:da série|da saga|da trilogia|de|of|from)\s+(.+)$',
+      caseSensitive: false,
+    ).firstMatch(source.trim());
+    if (ofSeriesMatch != null) {
+      adopt((
+        series: _cleanExtractedSeriesName(ofSeriesMatch.group(2)),
+        seriesIndex: double.tryParse(ofSeriesMatch.group(1)!),
+      ));
+    }
+  }
+
+  if (foundSeries == null && subtitle != null && subtitle.trim().isNotEmpty) {
+    final trimmedSub = subtitle.trim();
+    adopt(_parseSeriesSegment(trimmedSub));
+    if (foundSeries == null) {
+      final explicitPrefix = RegExp(
+        r'^(?:Série|Saga|Trilogia)\s+(.+?)(?:\s*[,–—:-]?\s*(?:Livro|Book|Vol\.?|Volume|#)?\s*(\d+(?:\.\d+)?))?$',
+        caseSensitive: false,
+      ).firstMatch(trimmedSub);
+      if (explicitPrefix != null) {
+        adopt((
+          series: _cleanExtractedSeriesName(explicitPrefix.group(1)),
+          seriesIndex: explicitPrefix.group(2) != null
+              ? double.tryParse(explicitPrefix.group(2)!)
+              : null,
+        ));
+      }
+    }
+  }
+
+  if (foundSeries == null && subjects != null) {
+    for (final raw in subjects) {
+      final text = raw?.toString().trim() ?? '';
+      if (text.toLowerCase().startsWith('series:')) {
+        final cleaned = _cleanExtractedSeriesName(text.substring(7));
+        if (cleaned != null) {
+          foundSeries = cleaned;
+          break;
+        }
+      }
+    }
+  }
+
+  foundIndex ??= googleOrder;
+  return (series: foundSeries, seriesIndex: foundIndex);
 }
 
 String? _extractGenres(dynamic rawGenres, {String? language}) {
@@ -578,6 +749,8 @@ class BookMetadataService {
         author: item.author,
         synopsis: item.synopsis,
         genre: item.genre ?? match.genre,
+        series: item.series ?? match.series,
+        seriesIndex: item.seriesIndex ?? match.seriesIndex,
         publishedYear: item.publishedYear ?? match.publishedYear,
         rating: match.rating,
         ratingsCount: match.ratingsCount ?? item.ratingsCount,

@@ -22,6 +22,8 @@ class Book {
     this.author,
     this.synopsis,
     this.genre,
+    this.series,
+    this.seriesIndex,
     this.publishedYear,
     this.rating,
     this.ratingsCount,
@@ -45,6 +47,8 @@ class Book {
   final String? author;
   final String? synopsis;
   final String? genre;
+  final String? series;
+  final double? seriesIndex;
   final int? publishedYear;
   final double? rating;
   final int? ratingsCount;
@@ -52,11 +56,25 @@ class Book {
   final bool isHidden;
   final String? fingerprint;
 
+  /// Nome da série formatado com o número do livro quando disponível.
+  String? get formattedSeries {
+    final trimmed = series?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    if (seriesIndex == null) return trimmed;
+    final idx = seriesIndex!;
+    final numLabel = idx == idx.roundToDouble()
+        ? idx.toInt().toString()
+        : idx.toString();
+    return '$trimmed • Livro $numLabel';
+  }
+
   /// Indica se o livro possui metadados ou capa alternativa salvos.
   bool get hasCustomMetadata {
     return (author != null && author!.isNotEmpty) ||
         (synopsis != null && synopsis!.isNotEmpty) ||
         (genre != null && genre!.isNotEmpty) ||
+        (series != null && series!.isNotEmpty) ||
+        seriesIndex != null ||
         publishedYear != null ||
         rating != null ||
         (customCoverPath != null && customCoverPath!.isNotEmpty);
@@ -131,6 +149,9 @@ class Book {
     String? author,
     String? synopsis,
     String? genre,
+    String? series,
+    double? seriesIndex,
+    bool clearSeries = false,
     int? publishedYear,
     double? rating,
     int? ratingsCount,
@@ -157,6 +178,10 @@ class Book {
       author: clearMetadata ? null : (author ?? this.author),
       synopsis: clearMetadata ? null : (synopsis ?? this.synopsis),
       genre: clearMetadata ? null : (genre ?? this.genre),
+      series: (clearMetadata || clearSeries) ? null : (series ?? this.series),
+      seriesIndex: (clearMetadata || clearSeries)
+          ? null
+          : (seriesIndex ?? this.seriesIndex),
       publishedYear:
           clearMetadata ? null : (publishedYear ?? this.publishedYear),
       rating: clearMetadata ? null : (rating ?? this.rating),
@@ -184,6 +209,8 @@ class Book {
       'author': author,
       'synopsis': synopsis,
       'genre': genre,
+      'series': series,
+      'series_index': seriesIndex,
       'published_year': publishedYear,
       'rating': rating,
       'ratings_count': ratingsCount,
@@ -210,6 +237,8 @@ class Book {
       author: map['author'] as String?,
       synopsis: map['synopsis'] as String?,
       genre: map['genre'] as String?,
+      series: map['series'] as String?,
+      seriesIndex: (map['series_index'] as num?)?.toDouble(),
       publishedYear: (map['published_year'] as num?)?.toInt(),
       rating: (map['rating'] as num?)?.toDouble(),
       ratingsCount: (map['ratings_count'] as num?)?.toInt(),

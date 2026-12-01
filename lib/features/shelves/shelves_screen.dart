@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -680,7 +681,7 @@ class _ShelfGridCard extends StatelessWidget {
   }
 }
 
-class _ShelfDetailScreen extends StatelessWidget {
+class _ShelfDetailScreen extends StatefulWidget {
   const _ShelfDetailScreen({
     required this.shelfId,
     required this.settingsController,
@@ -691,22 +692,91 @@ class _ShelfDetailScreen extends StatelessWidget {
   final SettingsController settingsController;
   final LibraryController libraryController;
 
+  @override
+  State<_ShelfDetailScreen> createState() => _ShelfDetailScreenState();
+}
+
+class _ShelfDetailScreenState extends State<_ShelfDetailScreen>
+    with SingleTickerProviderStateMixin {
+  bool _isEditing = false;
+  late final AnimationController _wiggleController;
+
+  @override
+  void initState() {
+    super.initState();
+    _wiggleController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2400),
+    );
+  }
+
+  @override
+  void dispose() {
+    _wiggleController.dispose();
+    super.dispose();
+  }
+
+  void _setEditing(bool editing) {
+    if (_isEditing == editing) return;
+    setState(() {
+      _isEditing = editing;
+    });
+    if (editing) {
+      _wiggleController.repeat();
+    } else {
+      _wiggleController.stop();
+      _wiggleController.reset();
+    }
+  }
+
   Future<void> _openBook(BuildContext context, Book book) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (context) => book.format == BookFormat.epub
             ? EpubReaderScreen(
                 book: book,
-                settingsController: settingsController,
-                libraryController: libraryController,
+                settingsController: widget.settingsController,
+                libraryController: widget.libraryController,
               )
             : ReaderScreen(
                 book: book,
-                settingsController: settingsController,
-                libraryController: libraryController,
+                settingsController: widget.settingsController,
+                libraryController: widget.libraryController,
               ),
       ),
     );
+  }
+
+  Future<void> _confirmAndRemoveBook(Book book) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Remover da prateleira'),
+        content: Text(
+          'Deseja remover "${book.title}" desta prateleira?',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Remover'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await widget.libraryController.toggleBookInShelf(
+      shelfId: widget.shelfId,
+      bookPath: book.path,
+    );
+    if (mounted &&
+        widget.libraryController.booksInShelf(widget.shelfId).isEmpty &&
+        _isEditing) {
+      _setEditing(false);
+    }
   }
 
   Future<void> _openAddBooksSheet(BuildContext context, Shelf shelf) async {
@@ -717,11 +787,11 @@ class _ShelfDetailScreen extends StatelessWidget {
       builder: (sheetContext) {
         final bottomInset = MediaQuery.paddingOf(sheetContext).bottom;
         return AnimatedBuilder(
-          animation: libraryController,
+          animation: widget.libraryController,
           builder: (context, _) {
-            final allBooks = libraryController.allBooks;
-            final currentMembers = libraryController
-                .booksInShelf(shelfId)
+            final allBooks = widget.libraryController.allBooks;
+            final currentMembers = widget.libraryController
+                .booksInShelf(widget.shelfId)
                 .map((b) => b.path)
                 .toSet();
 
@@ -774,9 +844,9 @@ class _ShelfDetailScreen extends StatelessWidget {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
-                                  onChanged: (_) =>
-                                      libraryController.toggleBookInShelf(
-                                    shelfId: shelfId,
+                                  onChanged: (_) => widget.libraryController
+                                      .toggleBookInShelf(
+                                    shelfId: widget.shelfId,
                                     bookPath: book.path,
                                   ),
                                 );
@@ -833,28 +903,217 @@ class _ShelfDetailScreen extends StatelessWidget {
             builder: (context) => BookDetailsScreen(
               bookPath: book.path,
               initialBook: book,
-              settingsController: settingsController,
-              libraryController: libraryController,
+              settingsController: widget.settingsController,
+              libraryController: widget.libraryController,
             ),
           ),
         );
       case 'remove':
-        await libraryController.toggleBookInShelf(
-          shelfId: shelfId,
-          bookPath: book.path,
-        );
+        await _confirmAndRemoveBook(book);
     }
+  }
+
+  double _wiggleAngle(int index) {
+    if (!_isEditing) return 0.0;
+    final t = _wiggleController.value;
+    const activePortion = 0.28;
+    if (t > activePortion) return 0.0;
+    final localT = t / activePortion;
+    final envelope = 1.0 - localT;
+    final direction = index.isEven ? 1.0 : -1.0;
+    return direction * math.sin(localT * math.pi * 4) * 0.032 * envelope;
+  }
+
+  Widget _buildGridTileContent(
+    BuildContext context,
+    Book book,
+    int index, {
+    bool isDragFeedback = false,
+  }) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Expanded(
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              BookCover(
+                book: book,
+                onCoverResolved: (coverPath) {
+                  widget.libraryController.updateCoverPath(
+                    path: book.path,
+                    coverPath: coverPath,
+                  );
+                },
+              ),
+              if (!_isEditing && book.isFavorite)
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      color: colorScheme.surface.withValues(alpha: 0.9),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.star_rounded,
+                      size: 14,
+                      color: colorScheme.primary,
+                    ),
+                  ),
+                ),
+              if (_isEditing && !isDragFeedback)
+                Positioned(
+                  top: 5,
+                  right: 5,
+                  child: Material(
+                    color: colorScheme.errorContainer,
+                    shape: const CircleBorder(),
+                    elevation: 2,
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: () => _confirmAndRemoveBook(book),
+                      child: Padding(
+                        padding: const EdgeInsets.all(5),
+                        child: Icon(
+                          Icons.close_rounded,
+                          size: 15,
+                          color: colorScheme.onErrorContainer,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 7),
+        Text(
+          book.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.bodyMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+            height: 1.2,
+          ),
+        ),
+        const SizedBox(height: 3),
+        if (book.hasStarted && book.pageCount > 0) ...<Widget>[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: book.progress,
+              minHeight: 3,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '${book.progressPercent}% • lido',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
+          ),
+        ] else
+          Text(
+            '${book.folderName} • ${book.formattedSize}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(fontSize: 11),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildGridTile(BuildContext context, Book book, int index) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final normalTile = InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: _isEditing ? null : () => _openBook(context, book),
+      onLongPress: _isEditing ? null : () => _showItemActions(context, book),
+      child: _buildGridTileContent(context, book, index),
+    );
+
+    if (!_isEditing) {
+      return normalTile;
+    }
+
+    return DragTarget<int>(
+      onWillAcceptWithDetails: (details) => details.data != index,
+      onAcceptWithDetails: (details) {
+        widget.libraryController.reorderBooksInShelf(
+          shelfId: widget.shelfId,
+          oldIndex: details.data,
+          newIndex: index,
+        );
+      },
+      builder: (context, candidateData, _) {
+        final isHovered = candidateData.isNotEmpty;
+        final wigglingTile = AnimatedBuilder(
+          animation: _wiggleController,
+          builder: (context, child) {
+            return Transform.rotate(
+              angle: _wiggleAngle(index),
+              child: child,
+            );
+          },
+          child: Container(
+            decoration: isHovered
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: colorScheme.primary,
+                      width: 2,
+                    ),
+                    color: colorScheme.primary.withValues(alpha: 0.08),
+                  )
+                : null,
+            child: normalTile,
+          ),
+        );
+
+        return LongPressDraggable<int>(
+          data: index,
+          delay: const Duration(milliseconds: 140),
+          feedback: Material(
+            color: Colors.transparent,
+            child: SizedBox(
+              width: 120,
+              height: 245,
+              child: Opacity(
+                opacity: 0.9,
+                child: _buildGridTileContent(
+                  context,
+                  book,
+                  index,
+                  isDragFeedback: true,
+                ),
+              ),
+            ),
+          ),
+          childWhenDragging: Opacity(
+            opacity: 0.3,
+            child: normalTile,
+          ),
+          child: wigglingTile,
+        );
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
     return AnimatedBuilder(
-      animation: libraryController,
+      animation: widget.libraryController,
       builder: (context, _) {
         Shelf? shelf;
-        for (final item in libraryController.shelves) {
-          if (item.id == shelfId) {
+        for (final item in widget.libraryController.shelves) {
+          if (item.id == widget.shelfId) {
             shelf = item;
             break;
           }
@@ -867,52 +1126,66 @@ class _ShelfDetailScreen extends StatelessWidget {
         }
 
         final activeShelf = shelf;
-        final books = libraryController.booksInShelf(shelfId);
+        final books = widget.libraryController.booksInShelf(widget.shelfId);
         final hasCover = _hasValidCoverFile(activeShelf.coverPath);
 
         return Scaffold(
           appBar: AppBar(
             title: Text(activeShelf.name),
             actions: <Widget>[
-              IconButton(
-                tooltip: 'Escolher imagem da prateleira',
-                icon: const Icon(Icons.add_photo_alternate_outlined),
-                onPressed: () async {
-                  final path =
-                      await CollectionCoverService.pickAndSaveCollectionCover(
-                    prefix: 'shelf',
-                    id: activeShelf.id,
-                    previousPath: activeShelf.coverPath,
-                  );
-                  if (path != null) {
-                    await libraryController.updateShelfCoverPath(
-                      shelfId: activeShelf.id,
-                      coverPath: path,
-                    );
-                  }
-                },
-              ),
-              if (hasCover)
+              if (books.isNotEmpty || _isEditing)
                 IconButton(
-                  tooltip: 'Remover imagem da prateleira',
-                  icon: const Icon(Icons.hide_image_outlined),
+                  tooltip: _isEditing
+                      ? 'Concluir organização'
+                      : 'Organizar ou remover livros',
+                  icon: Icon(
+                    _isEditing ? Icons.check_rounded : Icons.edit_outlined,
+                  ),
+                  onPressed: () => _setEditing(!_isEditing),
+                ),
+              if (!_isEditing) ...<Widget>[
+                IconButton(
+                  tooltip: 'Escolher imagem da prateleira',
+                  icon: const Icon(Icons.add_photo_alternate_outlined),
                   onPressed: () async {
-                    await CollectionCoverService.deleteCollectionCover(
-                      activeShelf.coverPath,
+                    final path =
+                        await CollectionCoverService.pickAndSaveCollectionCover(
+                      prefix: 'shelf',
+                      id: activeShelf.id,
+                      previousPath: activeShelf.coverPath,
                     );
-                    await libraryController.updateShelfCoverPath(
-                      shelfId: activeShelf.id,
-                      coverPath: null,
-                    );
+                    if (path != null) {
+                      await widget.libraryController.updateShelfCoverPath(
+                        shelfId: activeShelf.id,
+                        coverPath: path,
+                      );
+                    }
                   },
                 ),
+                if (hasCover)
+                  IconButton(
+                    tooltip: 'Remover imagem da prateleira',
+                    icon: const Icon(Icons.hide_image_outlined),
+                    onPressed: () async {
+                      await CollectionCoverService.deleteCollectionCover(
+                        activeShelf.coverPath,
+                      );
+                      await widget.libraryController.updateShelfCoverPath(
+                        shelfId: activeShelf.id,
+                        coverPath: null,
+                      );
+                    },
+                  ),
+              ],
             ],
           ),
-          floatingActionButton: FloatingActionButton.extended(
-            onPressed: () => _openAddBooksSheet(context, activeShelf),
-            icon: const Icon(Icons.add_rounded),
-            label: const Text('Adicionar livros'),
-          ),
+          floatingActionButton: _isEditing
+              ? null
+              : FloatingActionButton.extended(
+                  onPressed: () => _openAddBooksSheet(context, activeShelf),
+                  icon: const Icon(Icons.add_rounded),
+                  label: const Text('Adicionar livros'),
+                ),
           body: books.isEmpty
               ? Center(
                   child: Padding(
@@ -924,53 +1197,43 @@ class _ShelfDetailScreen extends StatelessWidget {
                     ),
                   ),
                 )
-              : ListView.separated(
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    12,
-                    16,
-                    96 + MediaQuery.paddingOf(context).bottom,
-                  ),
-                  itemCount: books.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final book = books[index];
-                    final subtitle = book.hasStarted && book.pageCount > 0
-                        ? '${book.progressPercent}% • lido'
-                        : '${book.folderName} • ${book.formattedSize}';
-                    return Card(
-                      child: ListTile(
-                        onTap: () => _openBook(context, book),
-                        onLongPress: () => _showItemActions(context, book),
-                        leading: SizedBox(
-                          width: 44,
-                          height: 62,
-                          child: BookCover(book: book, borderRadius: 6),
+              : Column(
+                  children: <Widget>[
+                    if (_isEditing)
+                      Container(
+                        width: double.infinity,
+                        color: colorScheme.surfaceContainerLow,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 8,
                         ),
-                        title: Text(
-                          book.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        subtitle: Text(
-                          subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        trailing: IconButton(
-                          tooltip: 'Remover da prateleira',
-                          icon: const Icon(Icons.close_rounded, size: 20),
-                          onPressed: () => libraryController.toggleBookInShelf(
-                            shelfId: shelfId,
-                            bookPath: book.path,
-                          ),
+                        child: Text(
+                          'Segure e arraste para reordenar os livros ou toque no X para remover.',
+                          style: theme.textTheme.bodySmall,
                         ),
                       ),
-                    );
-                  },
+                    Expanded(
+                      child: GridView.builder(
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          12,
+                          16,
+                          96 + MediaQuery.paddingOf(context).bottom,
+                        ),
+                        gridDelegate:
+                            const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 155,
+                          mainAxisSpacing: 16,
+                          crossAxisSpacing: 14,
+                          childAspectRatio: 0.48,
+                        ),
+                        itemCount: books.length,
+                        itemBuilder: (context, index) {
+                          return _buildGridTile(context, books[index], index);
+                        },
+                      ),
+                    ),
+                  ],
                 ),
         );
       },

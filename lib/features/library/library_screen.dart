@@ -35,16 +35,25 @@ class _LibraryScreenState extends State<LibraryScreen>
   final GlobalKey<QuotesTabContentState> _quotesTabKey =
       GlobalKey<QuotesTabContentState>();
   late final TabController _tabController;
+  int _activeTabIndex = 0;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(
+      length: 3,
+      vsync: this,
+      animationDuration: const Duration(milliseconds: 140),
+    );
     _tabController.addListener(() {
       if (_tabController.index == 2 && !_tabController.indexIsChanging) {
         _quotesTabKey.currentState?.reload();
       }
-      if (mounted) setState(() {});
+      if (mounted && _tabController.index != _activeTabIndex) {
+        setState(() {
+          _activeTabIndex = _tabController.index;
+        });
+      }
     });
   }
 
@@ -225,6 +234,58 @@ class _LibraryScreenState extends State<LibraryScreen>
     await widget.libraryController.refreshLibrary();
   }
 
+  Future<void> _openSeriesPickerSheet(LibraryController library) async {
+    final seriesList = library.availableSeries;
+    if (seriesList.isEmpty) return;
+
+    final chosen = await showModalBottomSheet<String?>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        return SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              ListTile(
+                leading: const Icon(Icons.auto_awesome_motion_outlined),
+                title: const Text('Todas as séries'),
+                selected: library.selectedSeries == null,
+                onTap: () => Navigator.of(sheetContext).pop(''),
+              ),
+              const Divider(height: 1),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: seriesList.length,
+                  itemBuilder: (context, index) {
+                    final entry = seriesList[index];
+                    return ListTile(
+                      leading: const Icon(Icons.collections_bookmark_outlined),
+                      title: Text(
+                        entry.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: Text('${entry.count}'),
+                      selected: library.selectedSeries?.toLowerCase() ==
+                          entry.name.toLowerCase(),
+                      onTap: () => Navigator.of(sheetContext).pop(entry.name),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    if (!mounted || chosen == null) return;
+    library.setSelectedSeries(chosen.isEmpty ? null : chosen, toggleIfSame: false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -270,7 +331,8 @@ class _LibraryScreenState extends State<LibraryScreen>
                                   children: <Widget>[
                                     FilterChip(
                                       selected: !library.favoritesOnly &&
-                                          library.selectedGenre == null,
+                                          library.selectedGenre == null &&
+                                          library.selectedSeries == null,
                                       label: Text(
                                         'Todos (${library.allBooks.length})',
                                       ),
@@ -290,6 +352,30 @@ class _LibraryScreenState extends State<LibraryScreen>
                                         !library.favoritesOnly,
                                       ),
                                     ),
+                                    if (library.availableSeries.isNotEmpty) ...<Widget>[
+                                      const SizedBox(width: 8),
+                                      FilterChip(
+                                        selected: library.selectedSeries != null,
+                                        avatar: const Icon(
+                                          Icons.auto_awesome_motion_outlined,
+                                          size: 16,
+                                        ),
+                                        label: ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                            maxWidth: 160,
+                                          ),
+                                          child: Text(
+                                            library.selectedSeries != null
+                                                ? 'Série: ${library.selectedSeries!}'
+                                                : 'Séries (${library.availableSeries.length})',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        onSelected: (_) =>
+                                            _openSeriesPickerSheet(library),
+                                      ),
+                                    ],
                                     for (final genre
                                         in library.availableGenres) ...<Widget>[
                                       const SizedBox(width: 8),
@@ -339,25 +425,30 @@ class _LibraryScreenState extends State<LibraryScreen>
                                     ),
                                     const SizedBox(height: 12),
                                     Text(
-                                      library.selectedGenre != null
-                                          ? 'Nenhum livro encontrado com este gênero'
-                                          : library.favoritesOnly
-                                              ? 'Nenhum livro favoritado ainda'
-                                              : 'Nenhum documento encontrado aqui',
+                                      library.selectedSeries != null
+                                          ? 'Nenhum livro encontrado nesta série'
+                                          : library.selectedGenre != null
+                                              ? 'Nenhum livro encontrado com este gênero'
+                                              : library.favoritesOnly
+                                                  ? 'Nenhum livro favoritado ainda'
+                                                  : 'Nenhum documento encontrado aqui',
                                       style: theme.textTheme.titleMedium,
                                       textAlign: TextAlign.center,
                                     ),
                                     const SizedBox(height: 6),
                                     Text(
-                                      library.selectedGenre != null
-                                          ? 'Nenhum livro corresponde ao filtro "${library.selectedGenre!}".'
-                                          : library.favoritesOnly
-                                              ? 'Marque seus livros preferidos para encontrá-los rápido.'
-                                              : 'Puxe para atualizar ou verifique as pastas configuradas.',
+                                      library.selectedSeries != null
+                                          ? 'Nenhum livro corresponde à série "${library.selectedSeries!}".'
+                                          : library.selectedGenre != null
+                                              ? 'Nenhum livro corresponde ao filtro "${library.selectedGenre!}".'
+                                              : library.favoritesOnly
+                                                  ? 'Marque seus livros preferidos para encontrá-los rápido.'
+                                                  : 'Puxe para atualizar ou verifique as pastas configuradas.',
                                       style: theme.textTheme.bodySmall,
                                       textAlign: TextAlign.center,
                                     ),
-                                    if (library.selectedGenre != null ||
+                                    if (library.selectedSeries != null ||
+                                        library.selectedGenre != null ||
                                         library.favoritesOnly) ...<Widget>[
                                       const SizedBox(height: 14),
                                       OutlinedButton.icon(
@@ -488,15 +579,19 @@ class _LibraryScreenState extends State<LibraryScreen>
           body: TabBarView(
             controller: _tabController,
             children: <Widget>[
-              booksTab,
-              ShelvesTabContent(
-                settingsController: settings,
-                libraryController: library,
+              _KeepAliveTab(child: booksTab),
+              _KeepAliveTab(
+                child: ShelvesTabContent(
+                  settingsController: settings,
+                  libraryController: library,
+                ),
               ),
-              QuotesTabContent(
-                key: _quotesTabKey,
-                settingsController: settings,
-                libraryController: library,
+              _KeepAliveTab(
+                child: QuotesTabContent(
+                  key: _quotesTabKey,
+                  settingsController: settings,
+                  libraryController: library,
+                ),
               ),
             ],
           ),
@@ -969,5 +1064,26 @@ class _BookDetailedTile extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class _KeepAliveTab extends StatefulWidget {
+  const _KeepAliveTab({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAliveTab> createState() => _KeepAliveTabState();
+}
+
+class _KeepAliveTabState extends State<_KeepAliveTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }

@@ -42,6 +42,24 @@ enum _ReaderMenuAction {
   favorite,
 }
 
+/// Calcula o fator de zoom para recortar margens laterais brancas de uma página
+/// PDF no modo paisagem, preservando pequena folga lateral para leitura.
+double computeLandscapeCropScale({
+  required double pageWidth,
+  double? contentLeft,
+  double? contentRight,
+}) {
+  if (pageWidth <= 0) return 1.0;
+  if (contentLeft == null || contentRight == null) {
+    return 1.12;
+  }
+  final span = (contentRight - contentLeft).clamp(0.0, pageWidth);
+  if (span <= 0) return 1.12;
+  final paddedWidth =
+      (span + pageWidth * 0.04).clamp(pageWidth * 0.4, pageWidth);
+  return (pageWidth / paddedWidth).clamp(1.0, 1.35);
+}
+
 /// Tela de leitura em tela cheia estilo Kindle com barras retráteis,
 /// temas de conforto visual, sumário, miniaturas, busca e histórico de saltos.
 class ReaderScreen extends StatefulWidget {
@@ -407,9 +425,15 @@ class _ReaderScreenState extends State<ReaderScreen> {
     }
     if (_currentPage < 1 || _currentPage > _pageCount) return;
 
-    final matrix = isLandscape
-        ? _viewerController.calcMatrixFitWidthForPage(pageNumber: _currentPage)
-        : _viewerController.calcMatrixForFit(pageNumber: _currentPage);
+    Matrix4? matrix;
+    if (isLandscape) {
+      matrix = await _calcLandscapeCroppedMatrix(_currentPage);
+      matrix ??= _viewerController.calcMatrixFitWidthForPage(
+        pageNumber: _currentPage,
+      );
+    } else {
+      matrix = _viewerController.calcMatrixForFit(pageNumber: _currentPage);
+    }
     if (matrix == null) return;
 
     _suppressAutoJumpRecord = true;
@@ -421,6 +445,64 @@ class _ReaderScreenState extends State<ReaderScreen> {
     } finally {
       _suppressAutoJumpRecord = false;
     }
+  }
+
+  Future<Matrix4?> _calcLandscapeCroppedMatrix(int pageNumber) async {
+    final doc = _document;
+    if (doc == null || pageNumber < 1 || pageNumber > doc.pages.length) {
+      return null;
+    }
+    final layouts = _viewerController.layout.pageLayouts;
+    if (pageNumber > layouts.length) return null;
+
+    final docPage = doc.pages[pageNumber - 1];
+    final pageLayout = layouts[pageNumber - 1];
+    final viewSize = _viewerController.viewSize;
+    if (pageLayout.width <= 0 || viewSize.width <= 0) return null;
+
+    double? contentLeft;
+    double? contentRight;
+    try {
+      final rawText = await docPage.loadText();
+      if (rawText != null && rawText.charRects.isNotEmpty) {
+        final fullText = rawText.fullText;
+        for (var i = 0; i < rawText.charRects.length; i++) {
+          if (i < fullText.length && fullText.codeUnitAt(i) <= 32) {
+            continue;
+          }
+          final rect = rawText.charRects[i];
+          if (rect.right <= rect.left) continue;
+          contentLeft =
+              contentLeft == null ? rect.left : math.min(contentLeft, rect.left);
+          contentRight = contentRight == null
+              ? rect.right
+              : math.max(contentRight, rect.right);
+        }
+      }
+    } catch (_) {
+    }
+
+    if (!mounted || !_viewerController.isReady) return null;
+
+    final cropScale = computeLandscapeCropScale(
+      pageWidth: docPage.width,
+      contentLeft: contentLeft,
+      contentRight: contentRight,
+    );
+    final zoom = (viewSize.width / pageLayout.width) * cropScale;
+    final normalizedCenterX = (contentLeft != null &&
+            contentRight != null &&
+            docPage.width > 0)
+        ? (((contentLeft + contentRight) / 2.0) / docPage.width)
+            .clamp(0.0, 1.0)
+        : 0.5;
+    final targetX = pageLayout.left + pageLayout.width * normalizedCenterX;
+    final targetY = pageLayout.top + (viewSize.height / 2.0) / zoom;
+    return _viewerController.calcMatrixFor(
+      Offset(targetX, targetY),
+      zoom: zoom,
+      viewSize: viewSize,
+    );
   }
 
   void _toggleFavorite() {
@@ -882,6 +964,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
             controller: _viewerController,
             initialPageNumber: _currentPage,
             params: PdfViewerParams(
+              margin:
+                  currentViewportOrientation == Orientation.landscape ? 0.0 : 8.0,
               backgroundColor: readingTheme.viewerBackground,
               pagePaintCallbacks: <PdfViewerPagePaintCallback>[
                 _paintSearchMatches,

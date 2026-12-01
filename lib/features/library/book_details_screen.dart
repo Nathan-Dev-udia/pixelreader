@@ -244,6 +244,102 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
     );
   }
 
+  Future<void> _editBookSeries(Book book) async {
+    final seriesController = TextEditingController(text: book.series ?? '');
+    final indexController = TextEditingController(
+      text: book.seriesIndex == null
+          ? ''
+          : (book.seriesIndex! == book.seriesIndex!.roundToDouble()
+              ? book.seriesIndex!.toInt().toString()
+              : book.seriesIndex!.toString()),
+    );
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Série do livro'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            TextField(
+              controller: seriesController,
+              autofocus: true,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: 'Nome da série',
+                hintText: 'Ex.: As Crônicas de Gelo e Fogo',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: indexController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'Número do livro (opcional)',
+                hintText: 'Ex.: 1',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          if (book.series != null && book.series!.isNotEmpty)
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop('clear'),
+              child: const Text('Remover'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop('save'),
+            child: const Text('Salvar'),
+          ),
+        ],
+      ),
+    );
+
+    final rawSeries = seriesController.text.trim();
+    final rawIndex = indexController.text.trim().replaceAll(',', '.');
+    seriesController.dispose();
+    indexController.dispose();
+
+    if (!mounted || action == null) return;
+    if (action == 'clear' || rawSeries.isEmpty) {
+      await widget.libraryController.updateBookMetadata(
+        path: book.path,
+        title: book.title,
+        author: book.author,
+        synopsis: book.synopsis,
+        genre: book.genre,
+        clearSeries: true,
+        publishedYear: book.publishedYear,
+        rating: book.rating,
+        ratingsCount: book.ratingsCount,
+      );
+      return;
+    }
+
+    final parsedIndex = double.tryParse(rawIndex);
+    await widget.libraryController.updateBookMetadata(
+      path: book.path,
+      title: book.title,
+      author: book.author,
+      synopsis: book.synopsis,
+      genre: book.genre,
+      series: rawSeries,
+      seriesIndex: parsedIndex,
+      publishedYear: book.publishedYear,
+      rating: book.rating,
+      ratingsCount: book.ratingsCount,
+    );
+  }
+
   Future<void> _openMetadataSearchSheet(Book book) async {
     final selected = await BookMetadataSearchSheet.show(
       context,
@@ -264,6 +360,8 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
         author: resolved.author ?? book.author,
         synopsis: resolved.synopsis ?? book.synopsis,
         genre: resolved.genre ?? book.genre,
+        series: resolved.series ?? book.series,
+        seriesIndex: resolved.seriesIndex ?? book.seriesIndex,
         publishedYear: resolved.publishedYear ?? book.publishedYear,
         rating: resolved.rating ?? book.rating,
         ratingsCount: resolved.ratingsCount ?? book.ratingsCount,
@@ -638,28 +736,84 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
                           ],
                         ),
                       ],
-                      if (localizeGenresToPortuguese(book.genre)
-                          case final localizedGenre?) ...<Widget>[
-                        const SizedBox(height: 10),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: colorScheme.secondary.withValues(alpha: 0.12),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          if (localizeGenresToPortuguese(book.genre)
+                              case final localizedGenre?)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colorScheme.secondary
+                                    .withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                localizedGenre,
+                                textAlign: TextAlign.center,
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  color: colorScheme.secondary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          InkWell(
                             borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            localizedGenre,
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: colorScheme.secondary,
-                              fontWeight: FontWeight.w600,
+                            onTap: () => _editBookSeries(book),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: book.formattedSeries != null
+                                    ? colorScheme.primary
+                                        .withValues(alpha: 0.12)
+                                    : colorScheme.surfaceContainerLow,
+                                borderRadius: BorderRadius.circular(20),
+                                border: book.formattedSeries == null
+                                    ? Border.all(
+                                        color: colorScheme.outline
+                                            .withValues(alpha: 0.45),
+                                      )
+                                    : null,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Icon(
+                                    Icons.auto_awesome_motion_outlined,
+                                    size: 14,
+                                    color: book.formattedSeries != null
+                                        ? colorScheme.primary
+                                        : colorScheme.onSurface
+                                            .withValues(alpha: 0.7),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    book.formattedSeries ?? 'Definir série',
+                                    style:
+                                        theme.textTheme.labelMedium?.copyWith(
+                                      color: book.formattedSeries != null
+                                          ? colorScheme.primary
+                                          : colorScheme.onSurface
+                                              .withValues(alpha: 0.78),
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ],
                   ),
                   const SizedBox(height: 20),
@@ -1065,6 +1219,10 @@ class _BookMetadataSearchSheetState extends State<BookMetadataSearchSheet> {
                             final item = _results[index];
                             final metaParts = <String>[
                               if (item.author != null) item.author!,
+                              if (item.series != null)
+                                item.seriesIndex != null
+                                    ? 'Série: ${item.series!} #${item.seriesIndex == item.seriesIndex!.roundToDouble() ? item.seriesIndex!.toInt() : item.seriesIndex}'
+                                    : 'Série: ${item.series!}',
                               if (item.genre != null) item.genre!,
                               if (item.publishedYear != null)
                                 '${item.publishedYear}',

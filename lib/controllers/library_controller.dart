@@ -44,13 +44,14 @@ class LibraryController extends ChangeNotifier {
 
   List<Book> _allBooks = const <Book>[];
   List<Shelf> _shelves = const <Shelf>[];
-  Map<int, Set<String>> _shelfBookPaths = <int, Set<String>>{};
+  Map<int, List<String>> _shelfBookPaths = <int, List<String>>{};
   List<WishlistItem> _wishlistItems = const <WishlistItem>[];
   List<WishlistFolder> _wishlistFolders = const <WishlistFolder>[];
   Map<int, Set<int>> _wishlistFolderItemIds = <int, Set<int>>{};
   String _searchQuery = '';
   bool _favoritesOnly = false;
   String? _selectedGenre;
+  String? _selectedSeries;
   LibrarySortOrder _sortOrder = LibrarySortOrder.recent;
   bool _isLoading = true;
   bool _isScanning = false;
@@ -106,9 +107,16 @@ class LibraryController extends ChangeNotifier {
   List<Book> booksInShelf(int shelfId) {
     final paths = _shelfBookPaths[shelfId];
     if (paths == null || paths.isEmpty) return const <Book>[];
-    return _allBooks
-        .where((book) => !book.isHidden && paths.contains(book.path))
-        .toList(growable: false);
+    final visibleByPath = <String, Book>{
+      for (final book in _allBooks)
+        if (!book.isHidden) book.path: book,
+    };
+    final result = <Book>[];
+    for (final path in paths) {
+      final book = visibleByPath[path];
+      if (book != null) result.add(book);
+    }
+    return result;
   }
 
   Set<int> shelfIdsForBook(String bookPath) {
@@ -138,7 +146,31 @@ class LibraryController extends ChangeNotifier {
   String get searchQuery => _searchQuery;
   bool get favoritesOnly => _favoritesOnly;
   String? get selectedGenre => _selectedGenre;
+  String? get selectedSeries => _selectedSeries;
   LibrarySortOrder get sortOrder => _sortOrder;
+
+  /// Lista de séries presentes nos livros visíveis com sua contagem de volumes.
+  List<({String name, int count})> get availableSeries {
+    final counts = <String, int>{};
+    final labels = <String, String>{};
+    for (final book in _allBooks) {
+      if (book.isHidden) continue;
+      final raw = book.series?.trim();
+      if (raw == null || raw.isEmpty) continue;
+      final key = raw.toLowerCase();
+      labels.putIfAbsent(key, () => raw);
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    final entries = counts.entries
+        .map((entry) => (name: labels[entry.key]!, count: entry.value))
+        .toList(growable: false);
+    entries.sort((a, b) {
+      final countCmp = b.count.compareTo(a.count);
+      if (countCmp != 0) return countCmp;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return entries;
+  }
 
   /// Lista de gêneros presentes nos livros visíveis com sua contagem de livros.
   List<({String name, int count})> get availableGenres {
@@ -192,6 +224,7 @@ class LibraryController extends ChangeNotifier {
   List<Book> get visibleBooks {
     final query = _searchQuery.trim().toLowerCase();
     final selectedGenreLower = _selectedGenre?.trim().toLowerCase();
+    final selectedSeriesLower = _selectedSeries?.trim().toLowerCase();
     final filtered = _allBooks.where((book) {
       if (book.isHidden) return false;
       if (_favoritesOnly && !book.isFavorite) return false;
@@ -200,12 +233,34 @@ class LibraryController extends ChangeNotifier {
             .any((genre) => genre.toLowerCase() == selectedGenreLower);
         if (!matchesGenre) return false;
       }
+      if (selectedSeriesLower != null && selectedSeriesLower.isNotEmpty) {
+        final bookSeries = book.series?.trim().toLowerCase();
+        if (bookSeries != selectedSeriesLower) return false;
+      }
       if (query.isEmpty) return true;
       return book.title.toLowerCase().contains(query) ||
           book.folderName.toLowerCase().contains(query) ||
           (book.author?.toLowerCase().contains(query) ?? false) ||
-          (book.genre?.toLowerCase().contains(query) ?? false);
+          (book.genre?.toLowerCase().contains(query) ?? false) ||
+          (book.series?.toLowerCase().contains(query) ?? false);
     }).toList(growable: true);
+
+    if (selectedSeriesLower != null && selectedSeriesLower.isNotEmpty) {
+      filtered.sort((a, b) {
+        final aIdx = a.seriesIndex;
+        final bIdx = b.seriesIndex;
+        if (aIdx != null && bIdx != null) {
+          final cmp = aIdx.compareTo(bIdx);
+          if (cmp != 0) return cmp;
+        } else if (aIdx != null) {
+          return -1;
+        } else if (bIdx != null) {
+          return 1;
+        }
+        return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+      });
+      return filtered;
+    }
 
     filtered.sort((a, b) {
       switch (_sortOrder) {
@@ -327,10 +382,26 @@ class LibraryController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setSelectedSeries(String? series, {bool toggleIfSame = true}) {
+    final trimmed = series?.trim();
+    final normalized = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    final nextValue = toggleIfSame &&
+            normalized != null &&
+            _selectedSeries?.toLowerCase() == normalized.toLowerCase()
+        ? null
+        : normalized;
+    if (_selectedSeries == nextValue) return;
+    _selectedSeries = nextValue;
+    notifyListeners();
+  }
+
   void clearFilters() {
-    if (!_favoritesOnly && _selectedGenre == null) return;
+    if (!_favoritesOnly && _selectedGenre == null && _selectedSeries == null) {
+      return;
+    }
     _favoritesOnly = false;
     _selectedGenre = null;
+    _selectedSeries = null;
     notifyListeners();
   }
 
@@ -402,9 +473,9 @@ class LibraryController extends ChangeNotifier {
   Future<void> removeBookByPath(String path) async {
     _allBooks =
         _allBooks.where((book) => book.path != path).toList(growable: false);
-    _shelfBookPaths = <int, Set<String>>{
+    _shelfBookPaths = <int, List<String>>{
       for (final entry in _shelfBookPaths.entries)
-        entry.key: Set<String>.from(entry.value)..remove(path),
+        entry.key: List<String>.from(entry.value)..remove(path),
     };
     notifyListeners();
     await _database.deleteBookByPath(path);
@@ -452,6 +523,9 @@ class LibraryController extends ChangeNotifier {
     String? author,
     String? synopsis,
     String? genre,
+    String? series,
+    double? seriesIndex,
+    bool clearSeries = false,
     int? publishedYear,
     double? rating,
     int? ratingsCount,
@@ -464,6 +538,9 @@ class LibraryController extends ChangeNotifier {
         author: author,
         synopsis: synopsis,
         genre: genre,
+        series: series,
+        seriesIndex: seriesIndex,
+        clearSeries: clearSeries,
         publishedYear: publishedYear,
         rating: rating,
         ratingsCount: ratingsCount,
@@ -477,6 +554,8 @@ class LibraryController extends ChangeNotifier {
       author: author,
       synopsis: synopsis,
       genre: genre,
+      series: clearSeries ? null : series,
+      seriesIndex: clearSeries ? null : seriesIndex,
       publishedYear: publishedYear,
       rating: rating,
       ratingsCount: ratingsCount,
@@ -533,7 +612,7 @@ class LibraryController extends ChangeNotifier {
     final shelf = await _database.createShelf(trimmed);
     _shelves = <Shelf>[..._shelves, shelf]
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    _shelfBookPaths.putIfAbsent(shelf.id, () => <String>{});
+    _shelfBookPaths.putIfAbsent(shelf.id, () => <String>[]);
     notifyListeners();
     return shelf;
   }
@@ -555,7 +634,7 @@ class LibraryController extends ChangeNotifier {
   Future<void> deleteShelf(int shelfId) async {
     _shelves =
         _shelves.where((s) => s.id != shelfId).toList(growable: false);
-    _shelfBookPaths = Map<int, Set<String>>.from(_shelfBookPaths)
+    _shelfBookPaths = Map<int, List<String>>.from(_shelfBookPaths)
       ..remove(shelfId);
     notifyListeners();
     await _database.deleteShelf(shelfId);
@@ -586,20 +665,53 @@ class LibraryController extends ChangeNotifier {
     required int shelfId,
     required String bookPath,
   }) async {
-    final nextPaths = Set<String>.from(_shelfBookPaths[shelfId] ?? <String>{});
+    final nextPaths = List<String>.from(_shelfBookPaths[shelfId] ?? <String>[]);
     final included = !nextPaths.contains(bookPath);
     if (included) {
       nextPaths.add(bookPath);
     } else {
       nextPaths.remove(bookPath);
     }
-    _shelfBookPaths = Map<int, Set<String>>.from(_shelfBookPaths)
+    _shelfBookPaths = Map<int, List<String>>.from(_shelfBookPaths)
       ..[shelfId] = nextPaths;
     notifyListeners();
     await _database.setBookInShelf(
       shelfId: shelfId,
       bookPath: bookPath,
       included: included,
+    );
+  }
+
+  /// Reordena os livros visíveis dentro de uma prateleira e persiste a nova ordem.
+  Future<void> reorderBooksInShelf({
+    required int shelfId,
+    required int oldIndex,
+    required int newIndex,
+  }) async {
+    final currentBooks = booksInShelf(shelfId);
+    if (oldIndex < 0 ||
+        oldIndex >= currentBooks.length ||
+        newIndex < 0 ||
+        newIndex >= currentBooks.length ||
+        oldIndex == newIndex) {
+      return;
+    }
+
+    final reordered =
+        currentBooks.map((book) => book.path).toList(growable: true);
+    final movedPath = reordered.removeAt(oldIndex);
+    reordered.insert(newIndex, movedPath);
+
+    final hiddenPaths = (_shelfBookPaths[shelfId] ?? const <String>[])
+        .where((path) => !reordered.contains(path));
+    final fullOrder = <String>[...reordered, ...hiddenPaths];
+
+    _shelfBookPaths = Map<int, List<String>>.from(_shelfBookPaths)
+      ..[shelfId] = fullOrder;
+    notifyListeners();
+    await _database.reorderShelfBooks(
+      shelfId: shelfId,
+      orderedBookPaths: fullOrder,
     );
   }
 
@@ -685,9 +797,9 @@ class LibraryController extends ChangeNotifier {
     _allBooks = _allBooks
         .where((item) => item.path != book.path)
         .toList(growable: false);
-    _shelfBookPaths = <int, Set<String>>{
+    _shelfBookPaths = <int, List<String>>{
       for (final entry in _shelfBookPaths.entries)
-        entry.key: Set<String>.from(entry.value)..remove(book.path),
+        entry.key: List<String>.from(entry.value)..remove(book.path),
     };
     notifyListeners();
     await _database.deleteBookAndForgetHistory(book.path);
@@ -700,7 +812,7 @@ class LibraryController extends ChangeNotifier {
     await _database.clearLibraryKeepHistory();
     await _settings.clearAllSources();
     _allBooks = const <Book>[];
-    _shelfBookPaths = <int, Set<String>>{};
+    _shelfBookPaths = <int, List<String>>{};
     notifyListeners();
   }
 
@@ -710,7 +822,7 @@ class LibraryController extends ChangeNotifier {
     await _settings.clearAllSources();
     await _coverService.clearCache();
     _allBooks = const <Book>[];
-    _shelfBookPaths = <int, Set<String>>{};
+    _shelfBookPaths = <int, List<String>>{};
     notifyListeners();
   }
 

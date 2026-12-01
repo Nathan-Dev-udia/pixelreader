@@ -16,7 +16,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const _dbName = 'pixelreader.db';
-  static const _dbVersion = 8;
+  static const _dbVersion = 10;
   static const _booksTable = 'books';
   static const _bookHistoryTable = 'book_history';
   static const _bookmarksTable = 'book_bookmarks';
@@ -54,6 +54,8 @@ class AppDatabase {
             author TEXT,
             synopsis TEXT,
             genre TEXT,
+            series TEXT,
+            series_index REAL,
             published_year INTEGER,
             rating REAL,
             ratings_count INTEGER,
@@ -74,6 +76,8 @@ class AppDatabase {
             author TEXT,
             synopsis TEXT,
             genre TEXT,
+            series TEXT,
+            series_index REAL,
             published_year INTEGER,
             rating REAL,
             ratings_count INTEGER,
@@ -96,6 +100,7 @@ class AppDatabase {
             shelf_id INTEGER NOT NULL,
             book_path TEXT NOT NULL,
             added_at INTEGER NOT NULL,
+            position INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (shelf_id, book_path)
           )
         ''');
@@ -106,6 +111,8 @@ class AppDatabase {
             author TEXT,
             synopsis TEXT,
             genre TEXT,
+            series TEXT,
+            series_index REAL,
             published_year INTEGER,
             rating REAL,
             ratings_count INTEGER,
@@ -298,9 +305,56 @@ class AppDatabase {
             )
           ''');
         }
+        if (oldVersion < 9) {
+          await _addColumnIfMissing(
+            db,
+            table: _shelfBooksTable,
+            column: 'position',
+            definition: 'INTEGER NOT NULL DEFAULT 0',
+          );
+        }
+        if (oldVersion < 10) {
+          await _addColumnIfMissing(
+            db,
+            table: _booksTable,
+            column: 'series',
+            definition: 'TEXT',
+          );
+          await _addColumnIfMissing(
+            db,
+            table: _booksTable,
+            column: 'series_index',
+            definition: 'REAL',
+          );
+          await _addColumnIfMissing(
+            db,
+            table: _bookHistoryTable,
+            column: 'series',
+            definition: 'TEXT',
+          );
+          await _addColumnIfMissing(
+            db,
+            table: _bookHistoryTable,
+            column: 'series_index',
+            definition: 'REAL',
+          );
+        }
       },
     );
     return _database!;
+  }
+
+  Future<void> _addColumnIfMissing(
+    Database db, {
+    required String table,
+    required String column,
+    required String definition,
+  }) async {
+    final columns = await db.rawQuery('PRAGMA table_info($table)');
+    final exists = columns.any((row) => row['name'] == column);
+    if (!exists) {
+      await db.execute('ALTER TABLE $table ADD COLUMN $column $definition');
+    }
   }
 
   Future<List<Book>> getAllBooks() async {
@@ -515,6 +569,8 @@ class AppDatabase {
                 'author': history['author'] as String?,
                 'synopsis': history['synopsis'] as String?,
                 'genre': history['genre'] as String?,
+                'series': history['series'] as String?,
+                'series_index': (history['series_index'] as num?)?.toDouble(),
                 'published_year':
                     (history['published_year'] as num?)?.toInt(),
                 'rating': (history['rating'] as num?)?.toDouble(),
@@ -605,6 +661,8 @@ class AppDatabase {
         (row['author'] as String?)?.isNotEmpty == true ||
         (row['synopsis'] as String?)?.isNotEmpty == true ||
         (row['genre'] as String?)?.isNotEmpty == true ||
+        (row['series'] as String?)?.isNotEmpty == true ||
+        row['series_index'] != null ||
         row['published_year'] != null ||
         row['rating'] != null ||
         (row['custom_cover_path'] as String?)?.isNotEmpty == true ||
@@ -626,6 +684,8 @@ class AppDatabase {
         'author': row['author'] as String?,
         'synopsis': row['synopsis'] as String?,
         'genre': row['genre'] as String?,
+        'series': row['series'] as String?,
+        'series_index': (row['series_index'] as num?)?.toDouble(),
         'published_year': (row['published_year'] as num?)?.toInt(),
         'rating': (row['rating'] as num?)?.toDouble(),
         'ratings_count': (row['ratings_count'] as num?)?.toInt(),
@@ -919,6 +979,8 @@ class AppDatabase {
     String? author,
     String? synopsis,
     String? genre,
+    String? series,
+    double? seriesIndex,
     int? publishedYear,
     double? rating,
     int? ratingsCount,
@@ -931,6 +993,8 @@ class AppDatabase {
         'author': author,
         'synopsis': synopsis,
         'genre': genre,
+        'series': series,
+        'series_index': seriesIndex,
         'published_year': publishedYear,
         'rating': rating,
         'ratings_count': ratingsCount,
@@ -952,6 +1016,8 @@ class AppDatabase {
         'author': null,
         'synopsis': null,
         'genre': null,
+        'series': null,
+        'series_index': null,
         'published_year': null,
         'rating': null,
         'ratings_count': null,
@@ -971,15 +1037,21 @@ class AppDatabase {
     return rows.map(Shelf.fromMap).toList(growable: false);
   }
 
-  Future<Map<int, Set<String>>> getAllShelfMemberships() async {
+  Future<Map<int, List<String>>> getAllShelfMemberships() async {
     final db = await database;
-    final rows = await db.query(_shelfBooksTable);
-    final result = <int, Set<String>>{};
+    final rows = await db.query(
+      _shelfBooksTable,
+      orderBy: 'position ASC, added_at ASC',
+    );
+    final result = <int, List<String>>{};
     for (final row in rows) {
       final shelfId = (row['shelf_id'] as num?)?.toInt();
       final bookPath = row['book_path'] as String?;
       if (shelfId == null || bookPath == null) continue;
-      result.putIfAbsent(shelfId, () => <String>{}).add(bookPath);
+      final list = result.putIfAbsent(shelfId, () => <String>[]);
+      if (!list.contains(bookPath)) {
+        list.add(bookPath);
+      }
     }
     return result;
   }
@@ -1047,12 +1119,19 @@ class AppDatabase {
   }) async {
     final db = await database;
     if (included) {
+      final maxRows = await db.rawQuery(
+        'SELECT COALESCE(MAX(position), -1) + 1 AS next_pos '
+        'FROM $_shelfBooksTable WHERE shelf_id = ?',
+        <Object?>[shelfId],
+      );
+      final nextPos = (maxRows.first['next_pos'] as num?)?.toInt() ?? 0;
       await db.insert(
         _shelfBooksTable,
         <String, Object?>{
           'shelf_id': shelfId,
           'book_path': bookPath,
           'added_at': DateTime.now().millisecondsSinceEpoch,
+          'position': nextPos,
         },
         conflictAlgorithm: ConflictAlgorithm.ignore,
       );
@@ -1063,6 +1142,23 @@ class AppDatabase {
         whereArgs: <Object?>[shelfId, bookPath],
       );
     }
+  }
+
+  Future<void> reorderShelfBooks({
+    required int shelfId,
+    required List<String> orderedBookPaths,
+  }) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      for (var i = 0; i < orderedBookPaths.length; i++) {
+        await txn.update(
+          _shelfBooksTable,
+          <String, Object?>{'position': i},
+          where: 'shelf_id = ? AND book_path = ?',
+          whereArgs: <Object?>[shelfId, orderedBookPaths[i]],
+        );
+      }
+    });
   }
 
   Future<List<WishlistItem>> getAllWishlistItems() async {
