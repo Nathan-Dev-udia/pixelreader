@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
+import 'package:pdfrx/pdfrx.dart';
 
 import '../../controllers/library_controller.dart';
 import '../../controllers/settings_controller.dart';
 import '../../core/database/app_database.dart';
 import '../../core/services/book_metadata_service.dart';
+import '../../core/services/collection_cover_service.dart';
 import '../../models/book.dart';
 import '../../models/reading_annotation.dart';
 import '../reader/epub_reader_screen.dart';
@@ -340,11 +342,315 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
     );
   }
 
+  Future<String?> _detectPdfIsbn(Book book) async {
+    if (book.format != BookFormat.pdf) return null;
+    PdfDocument? doc;
+    try {
+      doc = await PdfDocument.openFile(book.path);
+      final limit = doc.pages.length < 8 ? doc.pages.length : 8;
+      for (var i = 0; i < limit; i++) {
+        final rawText = await doc.pages[i].loadText();
+        final text = rawText?.fullText ?? '';
+        final isbn = extractIsbnFromText(text);
+        if (isbn != null) return isbn;
+      }
+    } catch (_) {
+    } finally {
+      await doc?.dispose();
+    }
+    return null;
+  }
+
+  Future<void> _pickGalleryCover(Book book) async {
+    if (_isBusy) return;
+    setState(() => _isBusy = true);
+    try {
+      final savedPath = await CollectionCoverService.pickAndSaveCollectionCover(
+        prefix: 'book',
+        id: book.id ?? book.path.hashCode.abs(),
+        previousPath: book.customCoverPath,
+      );
+      if (savedPath != null) {
+        await widget.libraryController.updateCustomCoverPath(
+          path: book.path,
+          customCoverPath: savedPath,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Capa personalizada aplicada!')),
+          );
+        }
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Não foi possível aplicar a imagem da galeria.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isBusy = false);
+      }
+    }
+  }
+
+  Future<void> _openManualMetadataEditor(Book book) async {
+    final titleController = TextEditingController(text: book.title);
+    final authorController = TextEditingController(text: book.author ?? '');
+    final seriesController = TextEditingController(text: book.series ?? '');
+    final seriesIndexController = TextEditingController(
+      text: book.seriesIndex == null
+          ? ''
+          : (book.seriesIndex! == book.seriesIndex!.roundToDouble()
+              ? book.seriesIndex!.toInt().toString()
+              : book.seriesIndex!.toString()),
+    );
+    final genreController = TextEditingController(text: book.genre ?? '');
+    final yearController = TextEditingController(
+      text: book.publishedYear?.toString() ?? '',
+    );
+    final synopsisController = TextEditingController(text: book.synopsis ?? '');
+
+    const quickGenres = <String>[
+      'RPG',
+      'Fantasia',
+      'Ficção científica',
+      'Suspense',
+      'Terror',
+      'Romance',
+      'Aventura',
+    ];
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final bottomInset = MediaQuery.viewInsetsOf(sheetContext).bottom +
+            MediaQuery.paddingOf(sheetContext).bottom;
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            final currentGenres = extractBookGenres(genreController.text)
+                .map((g) => g.toLowerCase())
+                .toSet();
+            return Padding(
+              padding: EdgeInsets.fromLTRB(20, 4, 20, 16 + bottomInset),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Text(
+                      'Editar detalhes do livro',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                            fontFamily: 'serif',
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: titleController,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: const InputDecoration(
+                        labelText: 'Título',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: authorController,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        labelText: 'Autor / Editora',
+                        hintText: 'Ex.: Wizards of the Coast, Jambô',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          flex: 3,
+                          child: TextField(
+                            controller: seriesController,
+                            textCapitalization: TextCapitalization.words,
+                            decoration: const InputDecoration(
+                              labelText: 'Série / Sistema',
+                              hintText: 'Ex.: D&D 5e, Tormenta20',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 1,
+                          child: TextField(
+                            controller: seriesIndexController,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            decoration: const InputDecoration(
+                              labelText: 'Nº',
+                              hintText: '1',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: genreController,
+                      onChanged: (_) => setModalState(() {}),
+                      decoration: const InputDecoration(
+                        labelText: 'Gênero(s)',
+                        hintText: 'Ex.: RPG, Fantasia',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: quickGenres.map((genre) {
+                        final selected =
+                            currentGenres.contains(genre.toLowerCase());
+                        return FilterChip(
+                          label: Text(genre),
+                          selected: selected,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) {
+                            final list = genreController.text
+                                .split(',')
+                                .map((e) => e.trim())
+                                .where((e) => e.isNotEmpty)
+                                .toList(growable: true);
+                            final idx = list.indexWhere(
+                              (e) => e.toLowerCase() == genre.toLowerCase(),
+                            );
+                            if (idx >= 0) {
+                              list.removeAt(idx);
+                            } else {
+                              list.add(genre);
+                            }
+                            genreController.text = list.join(', ');
+                            setModalState(() {});
+                          },
+                        );
+                      }).toList(growable: false),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: yearController,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Ano de publicação',
+                        hintText: 'Ex.: 2024',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: synopsisController,
+                      maxLines: 4,
+                      minLines: 2,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: const InputDecoration(
+                        labelText: 'Sinopse / Descrição',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.of(sheetContext).pop(false);
+                        _pickGalleryCover(book);
+                      },
+                      icon: const Icon(Icons.add_photo_alternate_outlined),
+                      label: const Text('Escolher capa da galeria'),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: <Widget>[
+                        TextButton(
+                          onPressed: () =>
+                              Navigator.of(sheetContext).pop(false),
+                          child: const Text('Cancelar'),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () =>
+                              Navigator.of(sheetContext).pop(true),
+                          child: const Text('Salvar'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    final nextTitle = titleController.text.trim();
+    final nextAuthor = authorController.text.trim();
+    final nextSeries = seriesController.text.trim();
+    final nextSeriesIndex = double.tryParse(
+      seriesIndexController.text.trim().replaceAll(',', '.'),
+    );
+    final nextGenre = genreController.text.trim();
+    final nextYear = int.tryParse(yearController.text.trim());
+    final nextSynopsis = synopsisController.text.trim();
+
+    titleController.dispose();
+    authorController.dispose();
+    seriesController.dispose();
+    seriesIndexController.dispose();
+    genreController.dispose();
+    yearController.dispose();
+    synopsisController.dispose();
+
+    if (saved != true || !mounted) return;
+    await widget.libraryController.updateBookMetadata(
+      path: book.path,
+      title: nextTitle.isEmpty ? book.title : nextTitle,
+      author: nextAuthor.isEmpty ? null : nextAuthor,
+      synopsis: nextSynopsis.isEmpty ? null : nextSynopsis,
+      genre: nextGenre.isEmpty ? null : nextGenre,
+      series: nextSeries.isEmpty ? null : nextSeries,
+      seriesIndex: nextSeries.isEmpty ? null : nextSeriesIndex,
+      clearSeries: nextSeries.isEmpty,
+      publishedYear: nextYear,
+      rating: book.rating,
+      ratingsCount: book.ratingsCount,
+    );
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Detalhes do livro atualizados.')),
+      );
+    }
+  }
+
   Future<void> _openMetadataSearchSheet(Book book) async {
     final selected = await BookMetadataSearchSheet.show(
       context,
       initialQuery: cleanSearchQueryFromFilename(book.title),
       metadataService: _metadataService,
+      detectedIsbnFuture: _detectPdfIsbn(book),
     );
     if (selected == null || !mounted) return;
 
@@ -413,9 +719,13 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (context) => _AlternativeCoversSheet(
+      builder: (sheetContext) => _AlternativeCoversSheet(
         initialQuery: queryParts.join(' '),
         metadataService: _metadataService,
+        onPickFromGallery: () {
+          Navigator.of(sheetContext).pop();
+          _pickGalleryCover(book);
+        },
       ),
     );
     if (selected == null || !mounted) return;
@@ -596,6 +906,11 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
             title: const Text('Detalhes do livro'),
             actions: <Widget>[
               IconButton(
+                tooltip: 'Editar detalhes manualmente',
+                onPressed: _isBusy ? null : () => _openManualMetadataEditor(book),
+                icon: const Icon(Icons.edit_outlined),
+              ),
+              IconButton(
                 tooltip: 'Prateleiras',
                 onPressed: () => showBookShelvesSheet(
                   context: context,
@@ -609,8 +924,8 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
                 onPressed: () => widget.libraryController.toggleFavorite(book),
                 icon: Icon(
                   book.isFavorite
-                      ? Icons.bookmark_rounded
-                      : Icons.bookmark_border_rounded,
+                      ? Icons.star_rounded
+                      : Icons.star_border_rounded,
                 ),
               ),
             ],
@@ -1084,12 +1399,14 @@ class BookMetadataSearchSheet extends StatefulWidget {
     super.key,
     required this.initialQuery,
     required this.metadataService,
+    this.detectedIsbnFuture,
   });
 
   static Future<BookMetadataCandidate?> show(
     BuildContext context, {
     required String initialQuery,
     required BookMetadataService metadataService,
+    Future<String?>? detectedIsbnFuture,
   }) {
     return showModalBottomSheet<BookMetadataCandidate>(
       context: context,
@@ -1098,12 +1415,14 @@ class BookMetadataSearchSheet extends StatefulWidget {
       builder: (context) => BookMetadataSearchSheet(
         initialQuery: initialQuery,
         metadataService: metadataService,
+        detectedIsbnFuture: detectedIsbnFuture,
       ),
     );
   }
 
   final String initialQuery;
   final BookMetadataService metadataService;
+  final Future<String?>? detectedIsbnFuture;
 
   @override
   State<BookMetadataSearchSheet> createState() => _BookMetadataSearchSheetState();
@@ -1113,11 +1432,18 @@ class _BookMetadataSearchSheetState extends State<BookMetadataSearchSheet> {
   late final TextEditingController _controller;
   List<BookMetadataCandidate> _results = const <BookMetadataCandidate>[];
   bool _isLoading = true;
+  String? _detectedIsbn;
 
   @override
   void initState() {
     super.initState();
     _controller = TextEditingController(text: widget.initialQuery);
+    widget.detectedIsbnFuture?.then((isbn) {
+      if (!mounted || isbn == null) return;
+      setState(() {
+        _detectedIsbn = isbn;
+      });
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _search();
     });
@@ -1181,7 +1507,7 @@ class _BookMetadataSearchSheetState extends State<BookMetadataSearchSheet> {
                       textInputAction: TextInputAction.search,
                       onSubmitted: (_) => _search(),
                       decoration: const InputDecoration(
-                        hintText: 'Título ou autor do livro...',
+                        hintText: 'Título, autor ou ISBN...',
                         isDense: true,
                         border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.search_rounded),
@@ -1196,6 +1522,23 @@ class _BookMetadataSearchSheetState extends State<BookMetadataSearchSheet> {
                 ],
               ),
             ),
+            if (_detectedIsbn != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: ActionChip(
+                    avatar: const Icon(Icons.qr_code_2_rounded, size: 16),
+                    label: Text('ISBN detectado: $_detectedIsbn • Buscar'),
+                    onPressed: _isLoading
+                        ? null
+                        : () {
+                            _controller.text = _detectedIsbn!;
+                            _search();
+                          },
+                  ),
+                ),
+              ),
             const Divider(height: 1),
             Expanded(
               child: _isLoading
@@ -1274,10 +1617,12 @@ class _AlternativeCoversSheet extends StatefulWidget {
   const _AlternativeCoversSheet({
     required this.initialQuery,
     required this.metadataService,
+    this.onPickFromGallery,
   });
 
   final String initialQuery;
   final BookMetadataService metadataService;
+  final VoidCallback? onPickFromGallery;
 
   @override
   State<_AlternativeCoversSheet> createState() =>
@@ -1371,6 +1716,14 @@ class _AlternativeCoversSheetState extends State<_AlternativeCoversSheet> {
                 ],
               ),
             ),
+            if (widget.onPickFromGallery != null)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.add_photo_alternate_outlined),
+                title: const Text('Escolher imagem da galeria'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: widget.onPickFromGallery,
+              ),
             const Divider(height: 1),
             Expanded(
               child: _isLoading

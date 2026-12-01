@@ -116,6 +116,79 @@ String cleanSearchQueryFromFilename(String rawTitle) {
   return cleaned;
 }
 
+bool _isValidIsbn13(String digits) {
+  if (digits.length != 13) return false;
+  if (!digits.startsWith('978') && !digits.startsWith('979')) return false;
+  var sum = 0;
+  for (var i = 0; i < 12; i++) {
+    final code = digits.codeUnitAt(i);
+    if (code < 48 || code > 57) return false;
+    final digit = code - 48;
+    sum += i.isEven ? digit : digit * 3;
+  }
+  final checkCode = digits.codeUnitAt(12);
+  if (checkCode < 48 || checkCode > 57) return false;
+  final expected = (10 - (sum % 10)) % 10;
+  return (checkCode - 48) == expected;
+}
+
+bool _isValidIsbn10(String code) {
+  if (code.length != 10) return false;
+  var sum = 0;
+  for (var i = 0; i < 10; i++) {
+    final c = code.codeUnitAt(i);
+    int val;
+    if (c >= 48 && c <= 57) {
+      val = c - 48;
+    } else if (i == 9 && (c == 88 || c == 120)) {
+      val = 10;
+    } else {
+      return false;
+    }
+    sum += (10 - i) * val;
+  }
+  return sum % 11 == 0;
+}
+
+/// Normaliza uma consulta de ISBN (ISBN-10 ou ISBN-13), validando dígito
+/// verificador. Retorna apenas os dígitos/X em maiúsculas ou `null` se inválido.
+String? normalizeIsbnQuery(String query) {
+  var cleaned = query.trim();
+  if (cleaned.isEmpty) return null;
+  cleaned = cleaned.replaceFirst(
+    RegExp(r'^ISBN(?:-10|-13)?\s*[:#]?\s*', caseSensitive: false),
+    '',
+  );
+  cleaned = cleaned.replaceAll(RegExp(r'[\s\-–—]+'), '').toUpperCase();
+  if (_isValidIsbn13(cleaned) || _isValidIsbn10(cleaned)) {
+    return cleaned;
+  }
+  return null;
+}
+
+/// Extrai o primeiro ISBN-13 ou ISBN-10 válido encontrado em textos de ficha
+/// catalográfica ou página de créditos de um livro/PDF.
+String? extractIsbnFromText(String rawText) {
+  if (rawText.trim().isEmpty) return null;
+
+  final labeledPattern = RegExp(
+    r'ISBN(?:-10|-13)?\s*[:#]?\s*([0-9][0-9\s\-–—]{8,19}[0-9Xx])',
+    caseSensitive: false,
+  );
+  for (final match in labeledPattern.allMatches(rawText)) {
+    final candidate = normalizeIsbnQuery(match.group(1)!);
+    if (candidate != null) return candidate;
+  }
+
+  final isbn13Pattern = RegExp(r'\b(97[89](?:[\s\-–—]?\d){10})\b');
+  for (final match in isbn13Pattern.allMatches(rawText)) {
+    final candidate = normalizeIsbnQuery(match.group(1)!);
+    if (candidate != null) return candidate;
+  }
+
+  return null;
+}
+
 /// Faz parse puro do JSON da Apple Books (iTunes Search API).
 List<BookMetadataCandidate> parseAppleBooksResponse(
   String body, {
@@ -847,6 +920,23 @@ class BookMetadataService {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const <BookMetadataCandidate>[];
 
+    final isbn = normalizeIsbnQuery(trimmed);
+    if (isbn != null) {
+      final isbnBatches =
+          await Future.wait(<Future<List<BookMetadataCandidate>>>[
+        _fetchGoogleBooks(isbn, limit: 8, isIsbn: true),
+        _fetchOpenLibrary('isbn:$isbn', limit: 6),
+      ]);
+      final merged = <BookMetadataCandidate>[];
+      final seen = <String>{};
+      _appendUniqueCandidates(
+        <List<BookMetadataCandidate>>[isbnBatches[0], isbnBatches[1]],
+        merged,
+        seen,
+      );
+      return merged;
+    }
+
     final effectiveLocale = _resolveLanguageCode(languageCode);
     final shortLang = _shortLanguageCode(effectiveLocale);
     final countryCode = appleBooksCountryCode(effectiveLocale);
@@ -860,10 +950,12 @@ class BookMetadataService {
         language: shortLang,
       ),
       _fetchOpenLibrary(trimmed, limit: 8),
+      _fetchGoogleBooks(trimmed, limit: 8, language: shortLang),
     ]);
 
     final appleLocalized = _enrichMissingRatings(localized[0], localized[1]);
     final olResults = localized[1];
+    final googleResults = localized[2];
 
     final merged = <BookMetadataCandidate>[];
     final seen = <String>{};
@@ -886,6 +978,20 @@ class BookMetadataService {
         merged,
         seen,
       );
+    }
+
+    final seenPairs = merged
+        .map(
+          (item) =>
+              '${item.title.trim().toLowerCase()}|${(item.author ?? '').trim().toLowerCase()}',
+        )
+        .toSet();
+    for (final item in googleResults) {
+      final pairKey =
+          '${item.title.trim().toLowerCase()}|${(item.author ?? '').trim().toLowerCase()}';
+      if (seenPairs.add(pairKey)) {
+        merged.add(item);
+      }
     }
     return merged;
   }
@@ -1057,6 +1163,29 @@ class BookMetadataService {
         utf8.decode(response.bodyBytes),
         language: language,
       );
+    } catch (_) {
+      return const <BookMetadataCandidate>[];
+    }
+  }
+
+  Future<List<BookMetadataCandidate>> _fetchGoogleBooks(
+    String query, {
+    int limit = 8,
+    String? language,
+    bool isIsbn = false,
+  }) async {
+    try {
+      final params = <String, String>{
+        'q': isIsbn ? 'isbn:$query' : query,
+        'maxResults': '$limit',
+        'printType': 'books',
+        if (!isIsbn && language != null && language.isNotEmpty)
+          'langRestrict': language,
+      };
+      final uri = Uri.https('www.googleapis.com', '/books/v1/volumes', params);
+      final response = await _client.get(uri).timeout(_timeout);
+      if (response.statusCode != 200) return const <BookMetadataCandidate>[];
+      return parseGoogleBooksResponse(utf8.decode(response.bodyBytes));
     } catch (_) {
       return const <BookMetadataCandidate>[];
     }

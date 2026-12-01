@@ -2527,5 +2527,156 @@ Ele se impeliu para a frente, sua arma bloqueando o que teria sido um golpe MIOL
       );
       expect(noIndex.formattedSeries, 'Crônicas Saxônicas');
     });
+
+    test('normalizeIsbnQuery e extractIsbnFromText validam e extraem ISBNs', () {
+      expect(normalizeIsbnQuery('978-0-306-40615-7'), '9780306406157');
+      expect(normalizeIsbnQuery('ISBN: 978 0 306 40615 7'), '9780306406157');
+      expect(normalizeIsbnQuery('0-306-40615-2'), '0306406152');
+      expect(normalizeIsbnQuery('9780306406150'), isNull);
+      expect(normalizeIsbnQuery('Tormenta 20 RPG'), isNull);
+
+      const fichaCatalografica = '''
+CIP-BRASIL. CATALOGAÇÃO NA PUBLICAÇÃO
+Telefone: 5511999998888
+CNPJ 12.345.678/0001-99
+ISBN: 978-0-306-40615-7
+Jambô Editora
+''';
+      expect(extractIsbnFromText(fichaCatalografica), '9780306406157');
+      expect(
+        extractIsbnFromText('Código interno 1234567890 sem prefixo'),
+        isNull,
+      );
+    });
+
+    test(
+      'BookMetadataService prioriza Apple Books e usa Google Books / ISBN sem conflitar',
+      () async {
+        final requestedUrls = <Uri>[];
+        const jsonHeaders = <String, String>{
+          'content-type': 'application/json; charset=utf-8',
+        };
+        final mockClient = MockClient((request) async {
+          requestedUrls.add(request.url);
+          if (request.url.host == 'itunes.apple.com') {
+            final term = request.url.queryParameters['term'] ?? '';
+            if (term.contains('Tormenta20')) {
+              return http.Response(
+                jsonEncode(<String, Object?>{'results': const <Object>[]}),
+                200,
+                headers: jsonHeaders,
+              );
+            }
+            return http.Response(
+              jsonEncode(<String, Object?>{
+                'results': <Map<String, Object?>>[
+                  <String, Object?>{
+                    'trackName': 'Duna',
+                    'artistName': 'Frank Herbert',
+                  },
+                ],
+              }),
+              200,
+              headers: jsonHeaders,
+            );
+          }
+          if (request.url.host == 'www.googleapis.com') {
+            final q = request.url.queryParameters['q'] ?? '';
+            if (q == 'isbn:9780306406157') {
+              return http.Response(
+                jsonEncode(<String, Object?>{
+                  'items': <Map<String, Object?>>[
+                    <String, Object?>{
+                      'volumeInfo': <String, Object?>{
+                        'title': 'Tormenta20: Livro Básico',
+                        'authors': <String>['Guilherme Dei Svaldi'],
+                        'categories': <String>['Games & Activities'],
+                      },
+                    },
+                  ],
+                }),
+                200,
+                headers: jsonHeaders,
+              );
+            }
+            if (q.contains('Duna')) {
+              return http.Response(
+                jsonEncode(<String, Object?>{
+                  'items': <Map<String, Object?>>[
+                    <String, Object?>{
+                      'volumeInfo': <String, Object?>{
+                        'title': 'Duna',
+                        'authors': <String>['Frank Herbert'],
+                      },
+                    },
+                    <String, Object?>{
+                      'volumeInfo': <String, Object?>{
+                        'title': 'Dune: Adventures in the Imperium RPG',
+                        'authors': <String>['Modiphius'],
+                      },
+                    },
+                  ],
+                }),
+                200,
+                headers: jsonHeaders,
+              );
+            }
+            return http.Response(
+              jsonEncode(<String, Object?>{
+                'items': <Map<String, Object?>>[
+                  <String, Object?>{
+                    'volumeInfo': <String, Object?>{
+                      'title': 'Tormenta20: Edição Jogo do Ano',
+                      'authors': <String>['Jambô Editora'],
+                    },
+                  },
+                ],
+              }),
+              200,
+              headers: jsonHeaders,
+            );
+          }
+          return http.Response(
+            jsonEncode(<String, Object?>{'docs': const <Object>[]}),
+            200,
+            headers: jsonHeaders,
+          );
+        });
+
+        final service = BookMetadataService(client: mockClient);
+
+        // Livro normal: Apple Books vem primeiro e duplicata idêntica do Google Books é filtrada.
+        final normal = await service.searchMetadata('Duna', languageCode: 'pt-BR');
+        expect(normal.first.source, 'Apple Books');
+        expect(normal.first.title, 'Duna');
+        expect(normal.where((c) => c.title == 'Duna').length, 1);
+        expect(
+          normal.any((c) => c.title == 'Dune: Adventures in the Imperium RPG'),
+          isTrue,
+        );
+
+        // Livro de RPG ausente na Apple Books: encontra via Google Books.
+        final rpg = await service.searchMetadata('Tormenta20', languageCode: 'pt-BR');
+        expect(rpg.any((c) => c.source == 'Google Books'), isTrue);
+        expect(rpg.first.title, 'Tormenta20: Edição Jogo do Ano');
+
+        // Busca por ISBN consulta Google Books (`isbn:...`) e Open Library sem chamar Apple Books.
+        requestedUrls.clear();
+        final byIsbn = await service.searchMetadata('978-0-306-40615-7');
+        expect(byIsbn.first.title, 'Tormenta20: Livro Básico');
+        expect(
+          requestedUrls.any((u) => u.host == 'itunes.apple.com'),
+          isFalse,
+        );
+        expect(
+          requestedUrls.any(
+            (u) =>
+                u.host == 'www.googleapis.com' &&
+                u.queryParameters['q'] == 'isbn:9780306406157',
+          ),
+          isTrue,
+        );
+      },
+    );
   });
 }

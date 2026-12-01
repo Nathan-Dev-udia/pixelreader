@@ -21,11 +21,11 @@ Registro vivo do que o aplicativo já entrega até o momento.
 - [x] Gerenciamento por livro: **Ocultar da biblioteca** (sem apagar o arquivo do celular, com opção de restaurar itens ocultos), **Excluir arquivo do aparelho** com confirmação dupla e **Resetar biblioteca** (modo seguro mantendo histórico para arquivos movidos ou limpeza completa).
 - [x] Geração lazy de capas (página 1 de PDFs e capa embutida de EPUBs) com fila sequencial e cache JPEG em disco.
 - [x] Aba **Lendo Agora** e card de retomada rápida com barra de progresso.
-- [x] Abas de **Estantes** (organização personalizada com mosaico de capas) e **Lista de Desejos** com capas e metadados.
-- [x] Busca por título/pasta/gênero, filtros por favoritos (ícone de estrela) e por **gênero** com contagem automática, além de ordenação (Recentes, Título A-Z, Mais novos).
+- [x] Abas de **Estantes** (organização personalizada com mosaico de capas e tela interna em grade com modo de organização/reordenação ao segurar e arrastar e confirmação ao remover) e **Lista de Desejos** com capas e metadados.
+- [x] Busca por título/pasta/gênero/série, filtros por favoritos (ícone de estrela), por **gênero** e por **série** (ordenando volumes automaticamente), além de ordenação (Recentes, Título A-Z, Mais novos) e troca de abas mantida em memória sem delay.
 - [x] Aba **Citações** na Biblioteca reunindo citações e notas de todos os livros, com busca, filtros por livro/cor, salto direto à página, edição/exclusão e exportação para texto simples ou Markdown.
 - [x] Modos de visualização da biblioteca: **Grade**, **Resumida** e **Completa**.
-- [x] Tela de **Detalhes do livro** com autor, ano de lançamento, avaliação, sinopse com limpeza de entidades HTML, busca online via **Apple Books + Google Books + Open Library**, download de **capas alternativas** offline e acesso a marcadores e citações do livro.
+- [x] Tela de **Detalhes do livro** com autor, série/volume, ano de lançamento, avaliação, sinopse com limpeza de entidades HTML, editor manual completo, busca online via **Apple Books + Open Library + Google Books** (com detecção automática de **ISBN** em PDFs), seleção de **capa da galeria** ou download de capas alternativas e acesso a marcadores/citações do livro.
 
 ## Leitor de PDF
 
@@ -36,9 +36,9 @@ Registro vivo do que o aplicativo já entrega até o momento.
 - [x] **Miniaturas de páginas** em grade para navegação visual rápida em documentos longos.
 - [x] **Busca interna** no texto do PDF com destaque direto na página, navegação entre ocorrências e lista com trecho de contexto.
 - [x] **Histórico de saltos** com botão flutuante para voltar rapidamente à página anterior após pular via sumário, miniaturas, busca ou links internos.
-- [x] **Modo Leitura (Reflow) opcional para PDF:** extrai texto corrido mantendo o **Modo Documento** como padrão, exibindo páginas com imagens embutidas, navegação por deslize lateral, normalização de ligaduras tipográficas (`ﬁ`, `ﬂ`, `ﬀ`, `ﬃ`, `ﬄ`, `ﬅ`, `ﬆ`) e seleção de texto para destaque, tradução ou dicionário.
+- [x] **Modo Leitura (Reflow) opcional para PDF:** extrai texto corrido mantendo o **Modo Documento** como padrão, exibindo páginas com imagens embutidas, navegação por deslize lateral, normalização de ligaduras tipográficas (`ﬁ`, `ﬂ`, `ﬀ`, `ﬃ`, `ﬄ`, `ﬅ`, `ﬆ`, correção de espaços `fi`/`fl` e hífens duplos), remoção automática de rodapés `.indd` e seleção de texto para destaque, tradução ou dicionário.
 - [x] Temas de leitura aplicados no leitor: **Dia**, **Sépia**, **Noite** e **Console**.
-- [x] Botão para favoritar documento e seletor de orientação explícita (Rotação livre, Retrato, Paisagem Esquerda ou Paisagem Direita), ajustando automaticamente a largura da página no modo documento.
+- [x] Botão para favoritar documento, recorte automático das margens laterais ao ler PDF em modo paisagem e seletor de orientação explícita (Rotação livre, Retrato, Paisagem Esquerda ou Paisagem Direita).
 - [x] Barra superior simplificada com acesso rápido para **Marcar página** (com confirmação visual), **Buscar** e **Miniaturas/Sumário**, movendo ações secundárias para o menu `⋮`.
 - [x] Navegação pelos botões físicos de volume quando os menus do leitor estiverem fechados.
 

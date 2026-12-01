@@ -18,9 +18,13 @@ Lista de tarefas e funcionalidades planejadas para a evolução do **PixelReader
 ## Biblioteca e Gerenciamento de Arquivos
 
 - [x] Permitir escolher pastas específicas do dispositivo para leitura (evitando varredura global lenta por padrão) + opção **"Ler todos os documentos"**.
-- [x] Usar capa nativa do PDF (página 1) e EPUB por padrão, com opção de buscar metadados e capas alternativas online.
-- [x] Modos de visualização da biblioteca: completa, resumida e grade, além de filtro por favoritos e por **gênero**.
+- [x] Usar capa nativa do PDF (página 1) e EPUB por padrão, com opção de buscar metadados (Apple Books, Open Library, Google Books e busca por ISBN detectado no PDF) e capas alternativas online ou da galeria.
+- [x] Editor manual completo de metadados (título, autor/editora, série/sistema, número do volume, gênero com atalho RPG, ano e sinopse) com seleção de capa personalizada da galeria.
+- [x] Modos de visualização da biblioteca: completa, resumida e grade, com troca instantânea entre abas (**Livros**, **Prateleiras**, **Citações**) e filtros por favoritos, **gênero** e **série**.
+- [x] Prateleiras em grade com modo de organização (ícone de lápis com balanço intermitente, reordenação ao segurar e arrastar e confirmação antes de remover).
 - [x] Gerenciamento de acervo: ocultar/restaurar livro da biblioteca, excluir arquivo do aparelho, resetar biblioteca e conservar progresso/citações/marcadores ao mover arquivos de pasta (`file_fingerprint`).
+- [ ] Validar em testes práticos (inclusive com livros/PDFs de RPG) a busca por Google Books + detecção automática de ISBN e o editor manual de metadados/capa da galeria.
+- [ ] Botão **"Marcar como lido"** (com data de conclusão) e tela de **Retrospectiva** mensal/anual (livros, gêneros, autores e séries concluídas).
 - [ ] Adicionar modo de visualização focado apenas em miniaturas grandes de capas (sem título/rodapé).
 
 ## Formatos Suportados
@@ -43,7 +47,7 @@ Lista de tarefas e funcionalidades planejadas para a evolução do **PixelReader
 ## Recursos Avançados de Documentos
 
 - [x] Modo de coluna única (reflow) opcional para PDFs de texto corrido, com decomposição de ligaduras (`ﬁ`, `ﬂ`, `ﬀ`, etc.) e suporte a páginas com imagens.
-- [ ] Recorte automático de margens em branco (PDF Modo Documento e DjVu).
+- [ ] Recorte automático de margens em branco no modo retrato (recorte lateral automático no PDF em modo paisagem já implementado; falta expandir para retrato e DjVu).
 - [ ] Notas de rodapé em pop-up flutuante (EPUB, FB2 e DOCX).
 - [ ] Modo multijanela (tela dividida para comparar dois livros ou livro + tradução) e divisão de documentos.
 
