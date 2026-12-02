@@ -50,6 +50,7 @@ class LibraryController extends ChangeNotifier {
   Map<int, Set<int>> _wishlistFolderItemIds = <int, Set<int>>{};
   String _searchQuery = '';
   bool _favoritesOnly = false;
+  bool _readOnly = false;
   String? _selectedGenre;
   String? _selectedSeries;
   LibrarySortOrder _sortOrder = LibrarySortOrder.recent;
@@ -57,6 +58,7 @@ class LibraryController extends ChangeNotifier {
   bool _isScanning = false;
   bool _hasPermission = true;
   String? _lastError;
+  final Set<int> _cachingWishlistCovers = <int>{};
 
   List<Book> get allBooks =>
       _allBooks.where((book) => !book.isHidden).toList(growable: false);
@@ -145,6 +147,9 @@ class LibraryController extends ChangeNotifier {
   }
   String get searchQuery => _searchQuery;
   bool get favoritesOnly => _favoritesOnly;
+  bool get readOnly => _readOnly;
+  int get readBooksCount =>
+      _allBooks.where((book) => !book.isHidden && book.isRead).length;
   String? get selectedGenre => _selectedGenre;
   String? get selectedSeries => _selectedSeries;
   LibrarySortOrder get sortOrder => _sortOrder;
@@ -228,6 +233,7 @@ class LibraryController extends ChangeNotifier {
     final filtered = _allBooks.where((book) {
       if (book.isHidden) return false;
       if (_favoritesOnly && !book.isFavorite) return false;
+      if (_readOnly && !book.isRead) return false;
       if (selectedGenreLower != null && selectedGenreLower.isNotEmpty) {
         final matchesGenre = extractBookGenres(book.genre)
             .any((genre) => genre.toLowerCase() == selectedGenreLower);
@@ -370,6 +376,12 @@ class LibraryController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setReadOnly(bool value) {
+    if (_readOnly == value) return;
+    _readOnly = value;
+    notifyListeners();
+  }
+
   void setSelectedGenre(String? genre) {
     final trimmed = genre?.trim();
     final normalized = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
@@ -396,10 +408,14 @@ class LibraryController extends ChangeNotifier {
   }
 
   void clearFilters() {
-    if (!_favoritesOnly && _selectedGenre == null && _selectedSeries == null) {
+    if (!_favoritesOnly &&
+        !_readOnly &&
+        _selectedGenre == null &&
+        _selectedSeries == null) {
       return;
     }
     _favoritesOnly = false;
+    _readOnly = false;
     _selectedGenre = null;
     _selectedSeries = null;
     notifyListeners();
@@ -422,14 +438,22 @@ class LibraryController extends ChangeNotifier {
     final safePage = safeTotal > 0 ? currentPage.clamp(1, safeTotal) : currentPage;
     final safeProgress = chapterProgress.clamp(0.0, 1.0);
 
+    bool autoMarkedRead = false;
     _allBooks = _allBooks.map((book) {
       if (book.path != path) return book;
-      return book.copyWith(
+      final updated = book.copyWith(
         currentPage: safePage,
         pageCount: safeTotal > 0 ? safeTotal : book.pageCount,
         chapterProgress: safeProgress,
         lastReadAt: now,
       );
+      if (!book.isRead &&
+          updated.pageCount > 0 &&
+          updated.progressPercent >= 98) {
+        autoMarkedRead = true;
+        return updated.copyWith(isRead: true, finishedAt: now);
+      }
+      return updated;
     }).toList(growable: false);
     notifyListeners();
 
@@ -439,6 +463,8 @@ class LibraryController extends ChangeNotifier {
       pageCount: safeTotal,
       lastReadAt: now,
       chapterProgress: safeProgress,
+      isRead: autoMarkedRead ? true : null,
+      finishedAt: autoMarkedRead ? now : null,
     );
 
     if (GoogleDriveService.extractDriveFileIdFromPath(path) != null) {
@@ -733,6 +759,28 @@ class LibraryController extends ChangeNotifier {
     }
   }
 
+  /// Alterna manualmente o status de livro lido, registrando ou limpando a data.
+  Future<void> toggleBookRead(Book book, {int? finishedAt}) async {
+    final nextRead = !book.isRead;
+    final nextFinishedAt =
+        nextRead ? (finishedAt ?? DateTime.now().millisecondsSinceEpoch) : null;
+    _allBooks = _allBooks.map((item) {
+      if (item.path != book.path) return item;
+      return item.copyWith(
+        isRead: nextRead,
+        finishedAt: nextFinishedAt,
+        clearFinishedAt: !nextRead,
+      );
+    }).toList(growable: false);
+    notifyListeners();
+
+    await _database.setBookReadStatus(
+      path: book.path,
+      isRead: nextRead,
+      finishedAt: nextFinishedAt,
+    );
+  }
+
   Future<void> clearCoverCache() async {
     await _coverService.clearCache();
     await _database.clearAllCovers();
@@ -854,10 +902,59 @@ class LibraryController extends ChangeNotifier {
     final inserted = await _database.insertWishlistItem(item);
     _wishlistItems = <WishlistItem>[inserted, ..._wishlistItems];
     notifyListeners();
+    unawaited(ensureWishlistCoverCached(inserted));
     return inserted;
   }
 
+  /// Baixa e salva localmente a capa de um item da lista de desejos para uso offline.
+  Future<void> ensureWishlistCoverCached(WishlistItem item) async {
+    final id = item.id;
+    final url = item.coverUrl?.trim();
+    if (id == null || url == null || url.isEmpty) return;
+
+    final currentLocal = item.localCoverPath;
+    if (currentLocal != null &&
+        currentLocal.isNotEmpty &&
+        File(currentLocal).existsSync()) {
+      return;
+    }
+    if (!_cachingWishlistCovers.add(id)) return;
+
+    try {
+      final savedPath =
+          await BookMetadataService().downloadAndSaveCustomCover(
+        bookPath: 'wishlist_$id',
+        imageUrl: url,
+        previousCustomCoverPath: currentLocal,
+      );
+      if (savedPath == null) return;
+      await _database.updateWishlistLocalCoverPath(
+        id: id,
+        localCoverPath: savedPath,
+      );
+      var changed = false;
+      _wishlistItems = _wishlistItems.map((entry) {
+        if (entry.id != id) return entry;
+        changed = true;
+        return entry.copyWith(localCoverPath: savedPath);
+      }).toList(growable: false);
+      if (changed) {
+        notifyListeners();
+      }
+    } catch (_) {
+    } finally {
+      _cachingWishlistCovers.remove(id);
+    }
+  }
+
   Future<void> removeWishlistItem(int itemId) async {
+    WishlistItem? removed;
+    for (final item in _wishlistItems) {
+      if (item.id == itemId) {
+        removed = item;
+        break;
+      }
+    }
     _wishlistItems =
         _wishlistItems.where((e) => e.id != itemId).toList(growable: false);
     _wishlistFolderItemIds = <int, Set<int>>{
@@ -866,6 +963,15 @@ class LibraryController extends ChangeNotifier {
     };
     notifyListeners();
     await _database.deleteWishlistItem(itemId);
+    final localPath = removed?.localCoverPath;
+    if (localPath != null && localPath.isNotEmpty) {
+      final file = File(localPath);
+      if (await file.exists()) {
+        try {
+          await file.delete();
+        } catch (_) {}
+      }
+    }
   }
 
   Future<void> toggleWishlistFavorite(WishlistItem item) async {

@@ -1,6 +1,6 @@
 # Novidades desta versão
 
-- **Editor manual completo de metadados:** botão de edição nos detalhes do livro para alterar título, autor/editora, série/sistema, número do volume, gênero (com atalho rápido para RPG), ano e sinopse.
-- **Capa personalizada da galeria:** escolha uma imagem direto da galeria do aparelho tanto pelo editor manual quanto pela tela de Capas alternativas.
-- **Busca aprimorada para RPG (Google Books + ISBN):** Google Books adicionado como fonte complementar após Apple Books e Open Library (sem alterar a prioridade de livros normais), além de detecção automática de ISBN na ficha catalográfica de PDFs com atalho de busca em 1 toque.
-- **Refinamentos:** ícone de favorito padronizado como estrela também na tela de detalhes do livro e limpeza de arquivos não utilizados do repositório.
+- **Citação, Dicionário e Tradução no Modo PDF:** selecione qualquer trecho no Modo Documento do PDF para destacar/citar, consultar o significado ou traduzir diretamente.
+- **Lista de desejos offline:** capas e descrições dos livros salvos agora ficam armazenadas localmente no aparelho para acesso sem internet.
+- **Busca por ISBN brasileiro (BrasilAPI / CBL):** suporte à base oficial brasileira de ISBNs, facilitando encontrar livros de RPG e editoras nacionais.
+- **Livros lidos (preparação para Retrospectiva):** classificação automática como **Lido** ao atingir 98% do livro (gravando a data de conclusão), botão manual **Marcar como lido** e filtro **Lidos** na Biblioteca.

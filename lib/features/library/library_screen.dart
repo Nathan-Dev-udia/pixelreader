@@ -155,6 +155,17 @@ class _LibraryScreenState extends State<LibraryScreen>
                 ),
                 onTap: () => Navigator.of(context).pop('favorite'),
               ),
+              ListTile(
+                leading: Icon(
+                  book.isRead
+                      ? Icons.check_circle_rounded
+                      : Icons.check_circle_outline_rounded,
+                ),
+                title: Text(
+                  book.isRead ? 'Desmarcar como lido' : 'Marcar como lido',
+                ),
+                onTap: () => Navigator.of(context).pop('toggle_read'),
+              ),
               const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.visibility_off_outlined),
@@ -199,6 +210,8 @@ class _LibraryScreenState extends State<LibraryScreen>
         );
       case 'favorite':
         await widget.libraryController.toggleFavorite(book);
+      case 'toggle_read':
+        await widget.libraryController.toggleBookRead(book);
       case 'hide':
         await hideBookWithUndo(
           context,
@@ -331,6 +344,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                                   children: <Widget>[
                                     FilterChip(
                                       selected: !library.favoritesOnly &&
+                                          !library.readOnly &&
                                           library.selectedGenre == null &&
                                           library.selectedSeries == null,
                                       label: Text(
@@ -350,6 +364,24 @@ class _LibraryScreenState extends State<LibraryScreen>
                                       ),
                                       onSelected: (_) => library.setFavoritesOnly(
                                         !library.favoritesOnly,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    FilterChip(
+                                      selected: library.readOnly,
+                                      label: Text(
+                                        library.readBooksCount > 0
+                                            ? 'Lidos (${library.readBooksCount})'
+                                            : 'Lidos',
+                                      ),
+                                      avatar: Icon(
+                                        library.readOnly
+                                            ? Icons.check_circle_rounded
+                                            : Icons.check_circle_outline_rounded,
+                                        size: 16,
+                                      ),
+                                      onSelected: (_) => library.setReadOnly(
+                                        !library.readOnly,
                                       ),
                                     ),
                                     if (library.availableSeries.isNotEmpty) ...<Widget>[
@@ -429,9 +461,11 @@ class _LibraryScreenState extends State<LibraryScreen>
                                           ? 'Nenhum livro encontrado nesta série'
                                           : library.selectedGenre != null
                                               ? 'Nenhum livro encontrado com este gênero'
-                                              : library.favoritesOnly
-                                                  ? 'Nenhum livro favoritado ainda'
-                                                  : 'Nenhum documento encontrado aqui',
+                                              : library.readOnly
+                                                  ? 'Nenhum livro marcado como lido'
+                                                  : library.favoritesOnly
+                                                      ? 'Nenhum livro favoritado ainda'
+                                                      : 'Nenhum documento encontrado aqui',
                                       style: theme.textTheme.titleMedium,
                                       textAlign: TextAlign.center,
                                     ),
@@ -441,14 +475,17 @@ class _LibraryScreenState extends State<LibraryScreen>
                                           ? 'Nenhum livro corresponde à série "${library.selectedSeries!}".'
                                           : library.selectedGenre != null
                                               ? 'Nenhum livro corresponde ao filtro "${library.selectedGenre!}".'
-                                              : library.favoritesOnly
-                                                  ? 'Marque seus livros preferidos para encontrá-los rápido.'
-                                                  : 'Puxe para atualizar ou verifique as pastas configuradas.',
+                                              : library.readOnly
+                                                  ? 'Livros concluídos (≥98%) ou marcados manualmente aparecerão aqui.'
+                                                  : library.favoritesOnly
+                                                      ? 'Marque seus livros preferidos para encontrá-los rápido.'
+                                                      : 'Puxe para atualizar ou verifique as pastas configuradas.',
                                       style: theme.textTheme.bodySmall,
                                       textAlign: TextAlign.center,
                                     ),
                                     if (library.selectedSeries != null ||
                                         library.selectedGenre != null ||
+                                        library.readOnly ||
                                         library.favoritesOnly) ...<Widget>[
                                       const SizedBox(height: 14),
                                       OutlinedButton.icon(
@@ -884,7 +921,38 @@ class _BookGridTile extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 3),
-          if (book.hasStarted && book.pageCount > 0) ...<Widget>[
+          if (book.isRead) ...<Widget>[
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: const LinearProgressIndicator(
+                value: 1.0,
+                minHeight: 3,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Row(
+              children: <Widget>[
+                Icon(
+                  Icons.check_circle_rounded,
+                  size: 12,
+                  color: colorScheme.primary,
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    'Lido',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontSize: 11,
+                      color: colorScheme.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ] else if (book.hasStarted && book.pageCount > 0) ...<Widget>[
             ClipRRect(
               borderRadius: BorderRadius.circular(3),
               child: LinearProgressIndicator(

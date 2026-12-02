@@ -20,11 +20,14 @@ Lista de tarefas e funcionalidades planejadas para a evolução do **PixelReader
 - [x] Permitir escolher pastas específicas do dispositivo para leitura (evitando varredura global lenta por padrão) + opção **"Ler todos os documentos"**.
 - [x] Usar capa nativa do PDF (página 1) e EPUB por padrão, com opção de buscar metadados (Apple Books, Open Library, Google Books e busca por ISBN detectado no PDF) e capas alternativas online ou da galeria.
 - [x] Editor manual completo de metadados (título, autor/editora, série/sistema, número do volume, gênero com atalho RPG, ano e sinopse) com seleção de capa personalizada da galeria.
-- [x] Modos de visualização da biblioteca: completa, resumida e grade, com troca instantânea entre abas (**Livros**, **Prateleiras**, **Citações**) e filtros por favoritos, **gênero** e **série**.
+- [x] Modos de visualização da biblioteca: completa, resumida e grade, com troca instantânea entre abas (**Livros**, **Prateleiras**, **Citações**) e filtros por favoritos, **lidos**, **gênero** e **série**.
+- [x] Classificação automática como **Lido** ao atingir >=98% da leitura, botão manual **"Marcar como lido"** e gravação da data de conclusão (`finished_at`) para a futura Retrospectiva.
+- [x] Cache offline das capas e sinopses na Lista de Desejos.
+- [x] Busca complementar de ISBN brasileiro via **BrasilAPI (CBL)** para livros nacionais e de RPG.
 - [x] Prateleiras em grade com modo de organização (ícone de lápis com balanço intermitente, reordenação ao segurar e arrastar e confirmação antes de remover).
 - [x] Gerenciamento de acervo: ocultar/restaurar livro da biblioteca, excluir arquivo do aparelho, resetar biblioteca e conservar progresso/citações/marcadores ao mover arquivos de pasta (`file_fingerprint`).
-- [ ] Validar em testes práticos (inclusive com livros/PDFs de RPG) a busca por Google Books + detecção automática de ISBN e o editor manual de metadados/capa da galeria.
-- [ ] Botão **"Marcar como lido"** (com data de conclusão) e tela de **Retrospectiva** mensal/anual (livros, gêneros, autores e séries concluídas).
+- [ ] Validar em testes práticos (inclusive com livros/PDFs de RPG) a busca por Google Books + BrasilAPI (CBL) + detecção automática de ISBN e o editor manual de metadados/capa da galeria.
+- [ ] Tela de **Retrospectiva** mensal/anual (estatísticas visuais de livros lidos, gêneros, autores e séries concluídas usando `is_read` e `finished_at`).
 - [ ] Adicionar modo de visualização focado apenas em miniaturas grandes de capas (sem título/rodapé).
 
 ## Formatos Suportados

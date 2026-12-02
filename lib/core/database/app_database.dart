@@ -16,7 +16,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const _dbName = 'pixelreader.db';
-  static const _dbVersion = 10;
+  static const _dbVersion = 12;
   static const _booksTable = 'books';
   static const _bookHistoryTable = 'book_history';
   static const _bookmarksTable = 'book_bookmarks';
@@ -60,6 +60,8 @@ class AppDatabase {
             rating REAL,
             ratings_count INTEGER,
             is_favorite INTEGER NOT NULL DEFAULT 0,
+            is_read INTEGER NOT NULL DEFAULT 0,
+            finished_at INTEGER,
             is_hidden INTEGER NOT NULL DEFAULT 0,
             file_fingerprint TEXT
           )
@@ -82,6 +84,8 @@ class AppDatabase {
             rating REAL,
             ratings_count INTEGER,
             is_favorite INTEGER NOT NULL DEFAULT 0,
+            is_read INTEGER NOT NULL DEFAULT 0,
+            finished_at INTEGER,
             is_hidden INTEGER NOT NULL DEFAULT 0,
             shelf_ids_json TEXT,
             updated_at INTEGER NOT NULL
@@ -117,6 +121,7 @@ class AppDatabase {
             rating REAL,
             ratings_count INTEGER,
             cover_url TEXT,
+            local_cover_path TEXT,
             source TEXT NOT NULL,
             is_favorite INTEGER NOT NULL DEFAULT 0,
             added_at INTEGER NOT NULL
@@ -337,6 +342,40 @@ class AppDatabase {
             table: _bookHistoryTable,
             column: 'series_index',
             definition: 'REAL',
+          );
+        }
+        if (oldVersion < 11) {
+          await _addColumnIfMissing(
+            db,
+            table: _wishlistTable,
+            column: 'local_cover_path',
+            definition: 'TEXT',
+          );
+        }
+        if (oldVersion < 12) {
+          await _addColumnIfMissing(
+            db,
+            table: _booksTable,
+            column: 'is_read',
+            definition: 'INTEGER NOT NULL DEFAULT 0',
+          );
+          await _addColumnIfMissing(
+            db,
+            table: _booksTable,
+            column: 'finished_at',
+            definition: 'INTEGER',
+          );
+          await _addColumnIfMissing(
+            db,
+            table: _bookHistoryTable,
+            column: 'is_read',
+            definition: 'INTEGER NOT NULL DEFAULT 0',
+          );
+          await _addColumnIfMissing(
+            db,
+            table: _bookHistoryTable,
+            column: 'finished_at',
+            definition: 'INTEGER',
           );
         }
       },
@@ -578,6 +617,8 @@ class AppDatabase {
                     (history['ratings_count'] as num?)?.toInt(),
                 'is_favorite':
                     (history['is_favorite'] as num?)?.toInt() ?? 0,
+                'is_read': (history['is_read'] as num?)?.toInt() ?? 0,
+                'finished_at': (history['finished_at'] as num?)?.toInt(),
                 'is_hidden': (history['is_hidden'] as num?)?.toInt() ?? 0,
                 'file_fingerprint': file.fingerprint,
               },
@@ -657,6 +698,7 @@ class AppDatabase {
     final hasData = row['last_read_at'] != null ||
         ((row['current_page'] as num?)?.toInt() ?? 1) > 1 ||
         ((row['is_favorite'] as num?)?.toInt() ?? 0) == 1 ||
+        ((row['is_read'] as num?)?.toInt() ?? 0) == 1 ||
         ((row['is_hidden'] as num?)?.toInt() ?? 0) == 1 ||
         (row['author'] as String?)?.isNotEmpty == true ||
         (row['synopsis'] as String?)?.isNotEmpty == true ||
@@ -690,6 +732,8 @@ class AppDatabase {
         'rating': (row['rating'] as num?)?.toDouble(),
         'ratings_count': (row['ratings_count'] as num?)?.toInt(),
         'is_favorite': (row['is_favorite'] as num?)?.toInt() ?? 0,
+        'is_read': (row['is_read'] as num?)?.toInt() ?? 0,
+        'finished_at': (row['finished_at'] as num?)?.toInt(),
         'is_hidden': (row['is_hidden'] as num?)?.toInt() ?? 0,
         'shelf_ids_json': jsonEncode(shelfIds),
         'updated_at': now,
@@ -932,6 +976,8 @@ class AppDatabase {
     required int pageCount,
     required int lastReadAt,
     double chapterProgress = 0.0,
+    bool? isRead,
+    int? finishedAt,
   }) async {
     final db = await database;
     await db.update(
@@ -941,6 +987,25 @@ class AppDatabase {
         'page_count': pageCount,
         'chapter_progress': chapterProgress,
         'last_read_at': lastReadAt,
+        if (isRead != null) 'is_read': isRead ? 1 : 0,
+        'finished_at': ?finishedAt,
+      },
+      where: 'path = ?',
+      whereArgs: <Object?>[path],
+    );
+  }
+
+  Future<void> setBookReadStatus({
+    required String path,
+    required bool isRead,
+    int? finishedAt,
+  }) async {
+    final db = await database;
+    await db.update(
+      _booksTable,
+      <String, Object?>{
+        'is_read': isRead ? 1 : 0,
+        'finished_at': isRead ? finishedAt : null,
       },
       where: 'path = ?',
       whereArgs: <Object?>[path],
@@ -1200,6 +1265,19 @@ class AppDatabase {
     await db.update(
       _wishlistTable,
       <String, Object?>{'is_favorite': isFavorite ? 1 : 0},
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+    );
+  }
+
+  Future<void> updateWishlistLocalCoverPath({
+    required int id,
+    required String? localCoverPath,
+  }) async {
+    final db = await database;
+    await db.update(
+      _wishlistTable,
+      <String, Object?>{'local_cover_path': localCoverPath},
       where: 'id = ?',
       whereArgs: <Object?>[id],
     );

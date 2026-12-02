@@ -117,6 +117,17 @@ class ReadingNowScreen extends StatelessWidget {
                 ),
                 onTap: () => Navigator.of(sheetContext).pop('favorite'),
               ),
+              ListTile(
+                leading: Icon(
+                  book.isRead
+                      ? Icons.check_circle_rounded
+                      : Icons.check_circle_outline_rounded,
+                ),
+                title: Text(
+                  book.isRead ? 'Desmarcar como lido' : 'Marcar como lido',
+                ),
+                onTap: () => Navigator.of(sheetContext).pop('toggle_read'),
+              ),
               const SizedBox(height: 8),
             ],
           ),
@@ -138,6 +149,8 @@ class ReadingNowScreen extends StatelessWidget {
         );
       case 'favorite':
         await libraryController.toggleFavorite(book);
+      case 'toggle_read':
+        await libraryController.toggleBookRead(book);
     }
   }
 

@@ -127,6 +127,33 @@ class _FakeShelfDatabase implements AppDatabase {
     ));
   }
 
+  bool? lastSavedIsRead;
+  int? lastSavedFinishedAt;
+
+  @override
+  Future<void> updateReadingProgress({
+    required String path,
+    required int currentPage,
+    required int pageCount,
+    required int lastReadAt,
+    double chapterProgress = 0.0,
+    bool? isRead,
+    int? finishedAt,
+  }) async {
+    lastSavedIsRead = isRead;
+    lastSavedFinishedAt = finishedAt;
+  }
+
+  @override
+  Future<void> setBookReadStatus({
+    required String path,
+    required bool isRead,
+    int? finishedAt,
+  }) async {
+    lastSavedIsRead = isRead;
+    lastSavedFinishedAt = finishedAt;
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -227,6 +254,7 @@ void main() {
         rating: 4.8,
         ratingsCount: 150,
         coverUrl: 'https://example.com/cover.jpg',
+        localCoverPath: '/tmp/wishlist_11.jpg',
         source: 'Apple Books',
         isFavorite: true,
         addedAt: 1700000000000,
@@ -235,6 +263,8 @@ void main() {
       expect(restoredItem.id, 11);
       expect(restoredItem.title, 'A Guerra dos Furacões');
       expect(restoredItem.genre, 'Fantasia, Romance');
+      expect(restoredItem.localCoverPath, '/tmp/wishlist_11.jpg');
+      expect(restoredItem.copyWith(clearLocalCoverPath: true).localCoverPath, isNull);
       expect(restoredItem.isFavorite, isTrue);
 
       const folder = WishlistFolder(
@@ -2676,7 +2706,136 @@ Jambô Editora
           ),
           isTrue,
         );
+        expect(
+          requestedUrls.any((u) => u.host == 'brasilapi.com.br'),
+          isFalse,
+        );
       },
     );
+
+    test('parseBrasilApiIsbnResponse e searchMetadata suportam ISBN brasileiro (CBL)', () async {
+      final parsed = parseBrasilApiIsbnResponse(
+        jsonEncode(<String, Object?>{
+          'isbn': '9788589134552',
+          'title': 'Mutantes & Malfeitores',
+          'subtitle': 'Manual do Herói',
+          'authors': <String>[],
+          'publisher': 'Jambô Editora',
+          'synopsis': '<p>Sistema completo de super-heróis em RPG.</p>',
+          'subjects': <String>['Fantasy', 'Games'],
+          'year': 2013,
+          'cover_url': 'https://example.com/mm3e.jpg',
+        }),
+      );
+      expect(parsed, isNotNull);
+      expect(parsed!.title, 'Mutantes & Malfeitores');
+      expect(parsed.author, 'Jambô Editora');
+      expect(parsed.synopsis, 'Sistema completo de super-heróis em RPG.');
+      expect(parsed.publishedYear, 2013);
+      expect(parsed.source, 'BrasilAPI (CBL)');
+      expect(parsed.coverUrl, 'https://example.com/mm3e.jpg');
+
+      final requestedHosts = <String>[];
+      const jsonHeaders = <String, String>{
+        'content-type': 'application/json; charset=utf-8',
+      };
+      final client = MockClient((request) async {
+        requestedHosts.add(request.url.host);
+        if (request.url.host == 'brasilapi.com.br') {
+          return http.Response(
+            jsonEncode(<String, Object?>{
+              'title': 'Mutantes & Malfeitores (3ª Edição)',
+              'publisher': 'Jambô Editora',
+              'year': 2013,
+            }),
+            200,
+            headers: jsonHeaders,
+          );
+        }
+        return http.Response(
+          jsonEncode(<String, Object?>{'items': const <Object>[], 'docs': const <Object>[]}),
+          200,
+          headers: jsonHeaders,
+        );
+      });
+
+      final service = BookMetadataService(client: client);
+      final results = await service.searchMetadata('978-85-89134-55-2');
+      expect(requestedHosts.contains('brasilapi.com.br'), isTrue);
+      expect(results.first.source, 'BrasilAPI (CBL)');
+      expect(results.first.title, 'Mutantes & Malfeitores (3ª Edição)');
+    });
+
+    test('Book e LibraryController registram status Lido (>=98% e manual) e filtram Lidos', () async {
+      const finishedBook = Book(
+        path: '/books/lido.pdf',
+        title: 'Livro Concluído',
+        folderPath: '/books',
+        fileSize: 500,
+        modifiedAt: 1000,
+        pageCount: 100,
+        currentPage: 99,
+        isRead: true,
+        finishedAt: 1700000123000,
+      );
+      final restored = Book.fromMap(finishedBook.toMap());
+      expect(restored.isRead, isTrue);
+      expect(restored.finishedAt, 1700000123000);
+
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final settings = SettingsController(await SettingsService.create());
+      final db = _FakeShelfDatabase()
+        ..books = const <Book>[
+          Book(
+            path: '/books/lido_auto.pdf',
+            title: 'Quase Lá',
+            folderPath: '/books',
+            fileSize: 100,
+            modifiedAt: 1,
+            pageCount: 100,
+            currentPage: 50,
+          ),
+          Book(
+            path: '/books/em_progresso.pdf',
+            title: 'No Meio',
+            folderPath: '/books',
+            fileSize: 100,
+            modifiedAt: 2,
+            pageCount: 100,
+            currentPage: 40,
+          ),
+        ];
+
+      final controller = LibraryController(settings: settings, database: db);
+      await controller.initialize();
+
+      // Antes de 98% nao marca como lido.
+      await controller.updateReadingProgress(
+        path: '/books/lido_auto.pdf',
+        currentPage: 95,
+        pageCount: 100,
+      );
+      expect(controller.findBookByPath('/books/lido_auto.pdf')!.isRead, isFalse);
+      expect(db.lastSavedIsRead, isNull);
+
+      // A partir de 98% (pagina 99 de 100 = 99%) classifica automaticamente como Lido.
+      await controller.updateReadingProgress(
+        path: '/books/lido_auto.pdf',
+        currentPage: 99,
+        pageCount: 100,
+      );
+      final autoReadBook = controller.findBookByPath('/books/lido_auto.pdf')!;
+      expect(autoReadBook.isRead, isTrue);
+      expect(autoReadBook.finishedAt, isNotNull);
+      expect(db.lastSavedIsRead, isTrue);
+
+      // Filtro Lidos retorna apenas os livros concluídos.
+      controller.setReadOnly(true);
+      expect(controller.readBooksCount, 1);
+      expect(
+        controller.visibleBooks.map((b) => b.title).toList(),
+        <String>['Quase Lá'],
+      );
+    });
   });
 }

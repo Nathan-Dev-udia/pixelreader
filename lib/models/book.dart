@@ -28,6 +28,8 @@ class Book {
     this.rating,
     this.ratingsCount,
     this.isFavorite = false,
+    this.isRead = false,
+    this.finishedAt,
     this.isHidden = false,
     this.fingerprint,
   });
@@ -53,6 +55,8 @@ class Book {
   final double? rating;
   final int? ratingsCount;
   final bool isFavorite;
+  final bool isRead;
+  final int? finishedAt;
   final bool isHidden;
   final String? fingerprint;
 
@@ -157,6 +161,9 @@ class Book {
     int? ratingsCount,
     bool clearMetadata = false,
     bool? isFavorite,
+    bool? isRead,
+    int? finishedAt,
+    bool clearFinishedAt = false,
     bool? isHidden,
     String? fingerprint,
   }) {
@@ -187,6 +194,8 @@ class Book {
       rating: clearMetadata ? null : (rating ?? this.rating),
       ratingsCount: clearMetadata ? null : (ratingsCount ?? this.ratingsCount),
       isFavorite: isFavorite ?? this.isFavorite,
+      isRead: isRead ?? this.isRead,
+      finishedAt: clearFinishedAt ? null : (finishedAt ?? this.finishedAt),
       isHidden: isHidden ?? this.isHidden,
       fingerprint: fingerprint ?? this.fingerprint,
     );
@@ -215,6 +224,8 @@ class Book {
       'rating': rating,
       'ratings_count': ratingsCount,
       'is_favorite': isFavorite ? 1 : 0,
+      'is_read': isRead ? 1 : 0,
+      'finished_at': finishedAt,
       'is_hidden': isHidden ? 1 : 0,
       'file_fingerprint': fingerprint,
     };
@@ -243,6 +254,8 @@ class Book {
       rating: (map['rating'] as num?)?.toDouble(),
       ratingsCount: (map['ratings_count'] as num?)?.toInt(),
       isFavorite: ((map['is_favorite'] as num?)?.toInt() ?? 0) == 1,
+      isRead: ((map['is_read'] as num?)?.toInt() ?? 0) == 1,
+      finishedAt: (map['finished_at'] as num?)?.toInt(),
       isHidden: ((map['is_hidden'] as num?)?.toInt() ?? 0) == 1,
       fingerprint: map['file_fingerprint'] as String?,
     );

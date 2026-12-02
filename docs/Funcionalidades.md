@@ -21,15 +21,17 @@ Registro vivo do que o aplicativo já entrega até o momento.
 - [x] Gerenciamento por livro: **Ocultar da biblioteca** (sem apagar o arquivo do celular, com opção de restaurar itens ocultos), **Excluir arquivo do aparelho** com confirmação dupla e **Resetar biblioteca** (modo seguro mantendo histórico para arquivos movidos ou limpeza completa).
 - [x] Geração lazy de capas (página 1 de PDFs e capa embutida de EPUBs) com fila sequencial e cache JPEG em disco.
 - [x] Aba **Lendo Agora** e card de retomada rápida com barra de progresso.
-- [x] Abas de **Estantes** (organização personalizada com mosaico de capas e tela interna em grade com modo de organização/reordenação ao segurar e arrastar e confirmação ao remover) e **Lista de Desejos** com capas e metadados.
-- [x] Busca por título/pasta/gênero/série, filtros por favoritos (ícone de estrela), por **gênero** e por **série** (ordenando volumes automaticamente), além de ordenação (Recentes, Título A-Z, Mais novos) e troca de abas mantida em memória sem delay.
+- [x] Abas de **Estantes** (organização personalizada com mosaico de capas e tela interna em grade com modo de organização/reordenação ao segurar e arrastar e confirmação ao remover) e **Lista de Desejos** com capas e sinopses salvas em modo offline.
+- [x] Busca por título/pasta/gênero/série, filtros por favoritos (ícone de estrela), **lidos**, **gênero** e **série** (ordenando volumes automaticamente), além de ordenação (Recentes, Título A-Z, Mais novos) e troca de abas mantida em memória sem delay.
+- [x] Classificação automática como **Lido** ao atingir >=98% da leitura + alternância manual com gravação da data de conclusão (`finished_at`).
 - [x] Aba **Citações** na Biblioteca reunindo citações e notas de todos os livros, com busca, filtros por livro/cor, salto direto à página, edição/exclusão e exportação para texto simples ou Markdown.
 - [x] Modos de visualização da biblioteca: **Grade**, **Resumida** e **Completa**.
-- [x] Tela de **Detalhes do livro** com autor, série/volume, ano de lançamento, avaliação, sinopse com limpeza de entidades HTML, editor manual completo, busca online via **Apple Books + Open Library + Google Books** (com detecção automática de **ISBN** em PDFs), seleção de **capa da galeria** ou download de capas alternativas e acesso a marcadores/citações do livro.
+- [x] Tela de **Detalhes do livro** com autor, série/volume, status de lido, ano de lançamento, avaliação, sinopse com limpeza de entidades HTML, editor manual completo, busca online via **Apple Books + Open Library + Google Books + BrasilAPI (CBL)** (com detecção automática de **ISBN** em PDFs), seleção de **capa da galeria** ou download de capas alternativas e acesso a marcadores/citações do livro.
 
 ## Leitor de PDF
 
-- [x] Abertura direta na última página lida com salvamento automático de progresso.
+- [x] Abertura direta na última página lida com salvamento automático de progresso (classificando como **Lido** a partir de 98%).
+- [x] Seleção de texto no **Modo Documento do PDF** com ações integradas de **Destacar / Citar**, **Significado** (Dicionário) e **Traduzir**.
 - [x] Modo de leitura imersivo (barras superior e inferior retráteis ao tocar na tela).
 - [x] Navegação rápida por slider de páginas e diálogo **"Ir para página"** ao tocar no indicador.
 - [x] **Sumário embutido** do PDF com indentação hierárquica e salto direto ao capítulo.

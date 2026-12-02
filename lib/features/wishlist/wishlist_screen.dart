@@ -308,6 +308,7 @@ class _WishlistScreenState extends State<WishlistScreen>
                       final item = filteredItems[index];
                       return _WishlistGridTile(
                         item: item,
+                        libraryController: widget.libraryController,
                         onTap: () => _openItemDetails(item),
                         onToggleFavorite: () =>
                             widget.libraryController.toggleWishlistFavorite(item),
@@ -380,6 +381,7 @@ class _WishlistScreenState extends State<WishlistScreen>
                       return _WishlistFolderGridCard(
                         folder: folder,
                         items: folderItems,
+                        libraryController: widget.libraryController,
                         onTap: () => Navigator.of(context).push<void>(
                           MaterialPageRoute<void>(
                             builder: (context) => _WishlistFolderDetailScreen(
@@ -407,6 +409,7 @@ class _WishlistScreenState extends State<WishlistScreen>
                       return _WishlistFolderCard(
                         folder: folder,
                         items: folderItems,
+                        libraryController: widget.libraryController,
                         onTap: () => Navigator.of(context).push<void>(
                           MaterialPageRoute<void>(
                             builder: (context) => _WishlistFolderDetailScreen(
@@ -483,11 +486,13 @@ class _WishlistGridTile extends StatelessWidget {
     required this.item,
     required this.onTap,
     required this.onToggleFavorite,
+    this.libraryController,
   });
 
   final WishlistItem item;
   final VoidCallback onTap;
   final VoidCallback onToggleFavorite;
+  final LibraryController? libraryController;
 
   @override
   Widget build(BuildContext context) {
@@ -519,23 +524,17 @@ class _WishlistGridTile extends StatelessWidget {
                   ),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(7.5),
-                    child: item.coverUrl != null && item.coverUrl!.isNotEmpty
-                        ? Image.network(
-                            item.coverUrl!,
-                            fit: BoxFit.contain,
-                            errorBuilder: (_, _, _) => Center(
-                              child: Icon(
-                                Icons.menu_book_outlined,
-                                color: colorScheme.primary,
-                              ),
-                            ),
-                          )
-                        : Center(
-                            child: Icon(
-                              Icons.menu_book_outlined,
-                              color: colorScheme.primary,
-                            ),
-                          ),
+                    child: _WishlistCoverImage(
+                      item: item,
+                      libraryController: libraryController,
+                      cacheWidth: 360,
+                      fallback: Center(
+                        child: Icon(
+                          Icons.menu_book_outlined,
+                          color: colorScheme.primary,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
                 Positioned(
@@ -592,6 +591,88 @@ class _WishlistGridTile extends StatelessWidget {
 bool _hasValidWishlistCover(String? path) =>
     path != null && path.isNotEmpty && File(path).existsSync();
 
+class _WishlistCoverImage extends StatefulWidget {
+  const _WishlistCoverImage({
+    required this.item,
+    required this.fallback,
+    this.libraryController,
+    this.width,
+    this.height,
+    this.cacheWidth,
+  });
+
+  final WishlistItem item;
+  final Widget fallback;
+  final LibraryController? libraryController;
+  final double? width;
+  final double? height;
+  final int? cacheWidth;
+
+  @override
+  State<_WishlistCoverImage> createState() => _WishlistCoverImageState();
+}
+
+class _WishlistCoverImageState extends State<_WishlistCoverImage> {
+  bool _cacheRequested = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleCacheIfNeeded();
+  }
+
+  @override
+  void didUpdateWidget(covariant _WishlistCoverImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.id != widget.item.id ||
+        oldWidget.item.coverUrl != widget.item.coverUrl ||
+        oldWidget.item.localCoverPath != widget.item.localCoverPath) {
+      _cacheRequested = false;
+      _scheduleCacheIfNeeded();
+    }
+  }
+
+  void _scheduleCacheIfNeeded() {
+    if (_cacheRequested || widget.libraryController == null) return;
+    final url = widget.item.coverUrl;
+    if (url == null || url.isEmpty) return;
+    if (_hasValidWishlistCover(widget.item.localCoverPath)) return;
+    _cacheRequested = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.libraryController?.ensureWishlistCoverCached(widget.item);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final localPath = widget.item.localCoverPath;
+    if (_hasValidWishlistCover(localPath)) {
+      return Image.file(
+        File(localPath!),
+        width: widget.width,
+        height: widget.height,
+        fit: BoxFit.contain,
+        cacheWidth: widget.cacheWidth,
+        errorBuilder: (_, _, _) => widget.fallback,
+      );
+    }
+
+    final url = widget.item.coverUrl;
+    if (url != null && url.isNotEmpty) {
+      return Image.network(
+        url,
+        width: widget.width,
+        height: widget.height,
+        fit: BoxFit.contain,
+        errorBuilder: (_, _, _) => widget.fallback,
+      );
+    }
+
+    return widget.fallback;
+  }
+}
+
 class _WishlistFolderCard extends StatelessWidget {
   const _WishlistFolderCard({
     required this.folder,
@@ -601,6 +682,7 @@ class _WishlistFolderCard extends StatelessWidget {
     required this.onRemoveCover,
     required this.onRename,
     required this.onDelete,
+    this.libraryController,
   });
 
   final WishlistFolder folder;
@@ -610,6 +692,7 @@ class _WishlistFolderCard extends StatelessWidget {
   final VoidCallback onRemoveCover;
   final VoidCallback onRename;
   final VoidCallback onDelete;
+  final LibraryController? libraryController;
 
   @override
   Widget build(BuildContext context) {
@@ -669,16 +752,15 @@ class _WishlistFolderCard extends StatelessWidget {
                             borderRadius: BorderRadius.circular(6),
                             child: Container(
                               color: colorScheme.surfaceContainerLow,
-                              child: preview[i].coverUrl != null
-                                  ? Image.network(
-                                      preview[i].coverUrl!,
-                                      fit: BoxFit.contain,
-                                      errorBuilder: (_, _, _) => const Icon(
-                                        Icons.book_outlined,
-                                        size: 20,
-                                      ),
-                                    )
-                                  : const Icon(Icons.book_outlined, size: 20),
+                              child: _WishlistCoverImage(
+                                item: preview[i],
+                                libraryController: libraryController,
+                                cacheWidth: 240,
+                                fallback: const Icon(
+                                  Icons.book_outlined,
+                                  size: 20,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -748,6 +830,7 @@ class _WishlistFolderGridCard extends StatelessWidget {
     required this.onRemoveCover,
     required this.onRename,
     required this.onDelete,
+    this.libraryController,
   });
 
   final WishlistFolder folder;
@@ -757,6 +840,7 @@ class _WishlistFolderGridCard extends StatelessWidget {
   final VoidCallback onRemoveCover;
   final VoidCallback onRename;
   final VoidCallback onDelete;
+  final LibraryController? libraryController;
 
   @override
   Widget build(BuildContext context) {
@@ -782,14 +866,18 @@ class _WishlistFolderGridCard extends StatelessWidget {
                       fit: BoxFit.cover,
                       cacheWidth: 480,
                     )
-                  else if (items.isNotEmpty && items.first.coverUrl != null)
+                  else if (items.isNotEmpty &&
+                      (_hasValidWishlistCover(items.first.localCoverPath) ||
+                          (items.first.coverUrl != null &&
+                              items.first.coverUrl!.isNotEmpty)))
                     Container(
                       color: colorScheme.surfaceContainerLow,
                       padding: const EdgeInsets.all(10),
-                      child: Image.network(
-                        items.first.coverUrl!,
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, _, _) => Icon(
+                      child: _WishlistCoverImage(
+                        item: items.first,
+                        libraryController: libraryController,
+                        cacheWidth: 360,
+                        fallback: Icon(
                           Icons.folder_outlined,
                           size: 38,
                           color: colorScheme.primary,
@@ -1154,16 +1242,15 @@ class _WishlistItemDetailSheet extends StatelessWidget {
                     ),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(11),
-                      child: activeItem.coverUrl != null
-                          ? Image.network(
-                              activeItem.coverUrl!,
-                              fit: BoxFit.contain,
-                              errorBuilder: (_, _, _) => const Icon(
-                                Icons.menu_book_outlined,
-                                size: 42,
-                              ),
-                            )
-                          : const Icon(Icons.menu_book_outlined, size: 42),
+                      child: _WishlistCoverImage(
+                        item: activeItem,
+                        libraryController: libraryController,
+                        cacheWidth: 540,
+                        fallback: const Icon(
+                          Icons.menu_book_outlined,
+                          size: 42,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -1595,19 +1682,22 @@ class _WishlistFolderDetailScreen extends StatelessWidget {
                     return Card(
                       child: ListTile(
                         onTap: () => onOpenItemDetails(item),
-                        leading: item.coverUrl != null
-                            ? ClipRRect(
-                                borderRadius: BorderRadius.circular(4),
-                                child: Image.network(
-                                  item.coverUrl!,
-                                  width: 44,
-                                  height: 62,
-                                  fit: BoxFit.contain,
-                                  errorBuilder: (_, _, _) =>
-                                      const Icon(Icons.book_outlined),
-                                ),
-                              )
-                            : const Icon(Icons.book_outlined),
+                        leading:
+                            _hasValidWishlistCover(item.localCoverPath) ||
+                                    (item.coverUrl != null &&
+                                        item.coverUrl!.isNotEmpty)
+                                ? ClipRRect(
+                                    borderRadius: BorderRadius.circular(4),
+                                    child: _WishlistCoverImage(
+                                      item: item,
+                                      libraryController: libraryController,
+                                      width: 44,
+                                      height: 62,
+                                      cacheWidth: 180,
+                                      fallback: const Icon(Icons.book_outlined),
+                                    ),
+                                  )
+                                : const Icon(Icons.book_outlined),
                         title: Text(
                           item.title,
                           maxLines: 2,

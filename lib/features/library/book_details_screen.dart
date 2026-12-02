@@ -16,6 +16,13 @@ import '../reader/widgets/reader_annotations_sheet.dart';
 import '../shelves/shelves_screen.dart';
 import 'widgets/book_cover.dart';
 
+String _formatShortDate(int millis) {
+  final dt = DateTime.fromMillisecondsSinceEpoch(millis);
+  final day = dt.day.toString().padLeft(2, '0');
+  final month = dt.month.toString().padLeft(2, '0');
+  return '$day/$month/${dt.year}';
+}
+
 /// Oculta o livro da biblioteca preservando o arquivo físico no aparelho
 /// e oferece desfazer rápido pela SnackBar.
 Future<void> hideBookWithUndo(
@@ -1117,6 +1124,61 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
                                     style:
                                         theme.textTheme.labelMedium?.copyWith(
                                       color: book.formattedSeries != null
+                                          ? colorScheme.primary
+                                          : colorScheme.onSurface
+                                              .withValues(alpha: 0.78),
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(20),
+                            onTap: () =>
+                                widget.libraryController.toggleBookRead(book),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: book.isRead
+                                    ? colorScheme.primary
+                                        .withValues(alpha: 0.14)
+                                    : colorScheme.surfaceContainerLow,
+                                borderRadius: BorderRadius.circular(20),
+                                border: book.isRead
+                                    ? null
+                                    : Border.all(
+                                        color: colorScheme.outline
+                                            .withValues(alpha: 0.45),
+                                      ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Icon(
+                                    book.isRead
+                                        ? Icons.check_circle_rounded
+                                        : Icons.check_circle_outline_rounded,
+                                    size: 14,
+                                    color: book.isRead
+                                        ? colorScheme.primary
+                                        : colorScheme.onSurface
+                                            .withValues(alpha: 0.7),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    book.isRead
+                                        ? (book.finishedAt != null
+                                            ? 'Lido • ${_formatShortDate(book.finishedAt!)}'
+                                            : 'Lido')
+                                        : 'Marcar como lido',
+                                    style:
+                                        theme.textTheme.labelMedium?.copyWith(
+                                      color: book.isRead
                                           ? colorScheme.primary
                                           : colorScheme.onSurface
                                               .withValues(alpha: 0.78),

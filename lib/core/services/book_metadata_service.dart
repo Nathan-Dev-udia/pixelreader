@@ -405,6 +405,64 @@ List<BookMetadataCandidate> parseOpenLibraryResponse(String body) {
   return results;
 }
 
+/// Faz parse puro do JSON retornado pela BrasilAPI (`/api/isbn/v1/{isbn}`, base CBL).
+BookMetadataCandidate? parseBrasilApiIsbnResponse(String body) {
+  final decoded = jsonDecode(body);
+  if (decoded is! Map<String, dynamic>) return null;
+
+  final title = (decoded['title'] as String?)?.trim() ?? '';
+  if (title.isEmpty) return null;
+
+  final subtitle = (decoded['subtitle'] as String?)?.trim();
+  String? author;
+  final rawAuthors = decoded['authors'];
+  if (rawAuthors is List) {
+    final list = rawAuthors
+        .whereType<String>()
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+    if (list.isNotEmpty) {
+      author = list.join(', ');
+    }
+  }
+  if (author == null || author.isEmpty) {
+    final publisher = (decoded['publisher'] as String?)?.trim();
+    if (publisher != null && publisher.isNotEmpty) {
+      author = publisher;
+    }
+  }
+
+  final rawSynopsis = (decoded['synopsis'] as String?)?.trim();
+  final synopsis = (rawSynopsis != null && rawSynopsis.isNotEmpty)
+      ? cleanHtmlSynopsis(rawSynopsis)
+      : null;
+
+  final subjects = decoded['subjects'] as List<dynamic>?;
+  final genre = _extractGenres(subjects, language: 'pt');
+  final extractedSeries = extractBookSeries(
+    title: title,
+    subtitle: subtitle,
+    subjects: subjects,
+  );
+  final year = (decoded['year'] as num?)?.toInt();
+  final rawCover = (decoded['cover_url'] as String?)?.trim();
+  final coverUrl = (rawCover != null && rawCover.isNotEmpty) ? rawCover : null;
+
+  return BookMetadataCandidate(
+    title: title,
+    source: 'BrasilAPI (CBL)',
+    author: author,
+    synopsis: (synopsis != null && synopsis.isNotEmpty) ? synopsis : null,
+    genre: genre,
+    series: extractedSeries.series,
+    seriesIndex: extractedSeries.seriesIndex,
+    publishedYear: year,
+    coverUrl: coverUrl,
+    language: 'pt',
+  );
+}
+
 /// Extrai IDs únicos de capas a partir do JSON de edições (`/works/<id>/editions.json`)
 /// da Open Library.
 List<int> parseOpenLibraryEditionCoverIds(String body) {
@@ -922,15 +980,17 @@ class BookMetadataService {
 
     final isbn = normalizeIsbnQuery(trimmed);
     if (isbn != null) {
+      final isBrazilian = _isBrazilianIsbn(isbn);
       final isbnBatches =
           await Future.wait(<Future<List<BookMetadataCandidate>>>[
+        if (isBrazilian) _fetchBrasilApiIsbn(isbn),
         _fetchGoogleBooks(isbn, limit: 8, isIsbn: true),
         _fetchOpenLibrary('isbn:$isbn', limit: 6),
       ]);
       final merged = <BookMetadataCandidate>[];
       final seen = <String>{};
       _appendUniqueCandidates(
-        <List<BookMetadataCandidate>>[isbnBatches[0], isbnBatches[1]],
+        isbnBatches,
         merged,
         seen,
       );
@@ -1163,6 +1223,28 @@ class BookMetadataService {
         utf8.decode(response.bodyBytes),
         language: language,
       );
+    } catch (_) {
+      return const <BookMetadataCandidate>[];
+    }
+  }
+
+  bool _isBrazilianIsbn(String isbn) {
+    return isbn.startsWith('97885') ||
+        isbn.startsWith('97865') ||
+        isbn.startsWith('85') ||
+        isbn.startsWith('65');
+  }
+
+  Future<List<BookMetadataCandidate>> _fetchBrasilApiIsbn(String isbn) async {
+    if (!_isBrazilianIsbn(isbn)) return const <BookMetadataCandidate>[];
+    try {
+      final uri = Uri.https('brasilapi.com.br', '/api/isbn/v1/$isbn');
+      final response = await _client.get(uri).timeout(_timeout);
+      if (response.statusCode != 200) return const <BookMetadataCandidate>[];
+      final parsed = parseBrasilApiIsbnResponse(utf8.decode(response.bodyBytes));
+      return parsed == null
+          ? const <BookMetadataCandidate>[]
+          : <BookMetadataCandidate>[parsed];
     } catch (_) {
       return const <BookMetadataCandidate>[];
     }

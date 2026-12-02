@@ -10,6 +10,7 @@ class WishlistItem {
     this.rating,
     this.ratingsCount,
     this.coverUrl,
+    this.localCoverPath,
     required this.source,
     this.isFavorite = false,
     required this.addedAt,
@@ -24,6 +25,7 @@ class WishlistItem {
   final double? rating;
   final int? ratingsCount;
   final String? coverUrl;
+  final String? localCoverPath;
   final String source;
   final bool isFavorite;
   final int addedAt;
@@ -38,6 +40,8 @@ class WishlistItem {
     double? rating,
     int? ratingsCount,
     String? coverUrl,
+    String? localCoverPath,
+    bool clearLocalCoverPath = false,
     String? source,
     bool? isFavorite,
     int? addedAt,
@@ -52,6 +56,9 @@ class WishlistItem {
       rating: rating ?? this.rating,
       ratingsCount: ratingsCount ?? this.ratingsCount,
       coverUrl: coverUrl ?? this.coverUrl,
+      localCoverPath: clearLocalCoverPath
+          ? null
+          : (localCoverPath ?? this.localCoverPath),
       source: source ?? this.source,
       isFavorite: isFavorite ?? this.isFavorite,
       addedAt: addedAt ?? this.addedAt,
@@ -69,6 +76,7 @@ class WishlistItem {
       'rating': rating,
       'ratings_count': ratingsCount,
       'cover_url': coverUrl,
+      'local_cover_path': localCoverPath,
       'source': source,
       'is_favorite': isFavorite ? 1 : 0,
       'added_at': addedAt,
@@ -86,6 +94,7 @@ class WishlistItem {
       rating: (map['rating'] as num?)?.toDouble(),
       ratingsCount: (map['ratings_count'] as num?)?.toInt(),
       coverUrl: map['cover_url'] as String?,
+      localCoverPath: map['local_cover_path'] as String?,
       source: (map['source'] as String?) ?? 'Catálogo online',
       isFavorite: ((map['is_favorite'] as num?)?.toInt() ?? 0) == 1,
       addedAt: (map['added_at'] as num?)?.toInt() ?? 0,

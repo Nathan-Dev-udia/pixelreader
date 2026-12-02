@@ -970,6 +970,60 @@ class _ReaderScreenState extends State<ReaderScreen> {
               pagePaintCallbacks: <PdfViewerPagePaintCallback>[
                 _paintSearchMatches,
               ],
+              customizeContextMenuItems: (params, items) {
+                if (params.contextMenuFor != PdfViewerPart.selectedText ||
+                    !params.textSelectionDelegate.isCopyAllowed) {
+                  return;
+                }
+
+                Future<String> consumeSelection() async {
+                  final raw =
+                      await params.textSelectionDelegate.getSelectedText();
+                  params.dismissContextMenu();
+                  unawaited(params.textSelectionDelegate.clearTextSelection());
+                  return normalizePdfExtractedText(raw).trim();
+                }
+
+                items.insert(
+                  0,
+                  ContextMenuButtonItem(
+                    label: 'Traduzir',
+                    onPressed: () async {
+                      final cleaned = await consumeSelection();
+                      if (cleaned.isEmpty || !mounted) return;
+                      await TranslationSheet.show(
+                        this.context,
+                        initialText: cleaned,
+                      );
+                    },
+                  ),
+                );
+                items.insert(
+                  0,
+                  ContextMenuButtonItem(
+                    label: 'Significado',
+                    onPressed: () async {
+                      final cleaned = await consumeSelection();
+                      if (cleaned.isEmpty || !mounted) return;
+                      await DictionarySheet.show(
+                        this.context,
+                        initialWord: cleaned,
+                      );
+                    },
+                  ),
+                );
+                items.insert(
+                  0,
+                  ContextMenuButtonItem(
+                    label: 'Destacar / Citar',
+                    onPressed: () async {
+                      final cleaned = await consumeSelection();
+                      if (cleaned.isEmpty || !mounted) return;
+                      await _highlightSelectedText(cleaned);
+                    },
+                  ),
+                );
+              },
               errorBannerBuilder: (context, error, stackTrace, documentRef) {
                 return Center(
                   child: Padding(
