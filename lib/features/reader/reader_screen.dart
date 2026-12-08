@@ -850,6 +850,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
     final selected = await ReaderOutlineSheet.show(
       context,
       outline: _outline,
+      currentPage: _currentPage,
     );
     if (selected?.dest == null || !mounted) return;
     _jumpHistory.recordJump(

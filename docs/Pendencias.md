@@ -6,7 +6,8 @@ Lista de tarefas e funcionalidades planejadas para a evolução do **PixelReader
 
 - [x] Configurar build do APK de release assinado no GitHub Actions (`arm64`) e publicação automática na aba Releases.
 - [x] Implementar verificação de atualização no app via GitHub Releases com instalador interno (`AppUpdateService` / `AppUpdateDialog`).
-- [ ] Definir `applicationId` definitivo no Android (ex.: `com.nathan.pixelreader`) caso deseje publicar em loja no futuro (requer atenção na migração de instalação sobre versões `com.example.pixelreader`).
+- [ ] **Publicação na Google Play Store (em breve):** preparar publicação na Play Store, incluindo definição do `applicationId` definitivo no Android (ex.: `com.nathan.pixelreader`; requer atenção na migração de instalação sobre versões `com.example.pixelreader`) e geração de App Bundle (`.aab`) assinado.
+- [ ] Criar skills do projeto no Antigravity (`.agents/skills/<nome>/SKILL.md`) para automatizar fluxos recorrentes.
 
 ## Base do Projeto e Persistência Local
 
