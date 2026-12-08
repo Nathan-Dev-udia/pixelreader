@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 import '../../controllers/library_controller.dart';
 import '../../controllers/settings_controller.dart';
 import '../../core/services/folder_picker_service.dart';
-import '../../core/services/permission_service.dart';
+import '../../core/services/saf_storage_service.dart';
 
-/// Tela para gerenciar as pastas monitoradas e a opção de varredura completa.
+/// Tela para gerenciar as pastas selecionadas para leitura.
 class FoldersScreen extends StatelessWidget {
   const FoldersScreen({
     super.key,
@@ -17,16 +17,6 @@ class FoldersScreen extends StatelessWidget {
   final LibraryController libraryController;
 
   Future<void> _pickFolder(BuildContext context) async {
-    if (!libraryController.hasPermission) {
-      final granted = await libraryController.requestPermissionAndScan();
-      if (!granted) {
-        if (context.mounted) {
-          _showPermissionSnackBar(context);
-        }
-        return;
-      }
-    }
-
     final selectedDir = await FolderPickerService.pickFolderPath();
     if (selectedDir == null) return;
 
@@ -43,20 +33,6 @@ class FoldersScreen extends StatelessWidget {
     await libraryController.refreshLibrary();
   }
 
-  void _showPermissionSnackBar(BuildContext context) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text(
-          'Permita o acesso aos arquivos para ler os PDFs das pastas.',
-        ),
-        action: SnackBarAction(
-          label: 'Configurações',
-          onPressed: PermissionService.openSettings,
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -69,7 +45,6 @@ class FoldersScreen extends StatelessWidget {
       ]),
       builder: (context, _) {
         final folders = settingsController.watchedFolders;
-        final scanAll = settingsController.scanAllStorage;
 
         return Scaffold(
           appBar: AppBar(
@@ -98,53 +73,6 @@ class FoldersScreen extends StatelessWidget {
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
             children: <Widget>[
-              if (!libraryController.hasPermission) ...<Widget>[
-                Card(
-                  color: colorScheme.errorContainer.withValues(alpha: 0.45),
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            Icon(
-                              Icons.folder_off_outlined,
-                              color: colorScheme.error,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                'Permissão de armazenamento necessária',
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Para ler PDFs nas pastas escolhidas, conceda acesso aos arquivos do dispositivo.',
-                          style: theme.textTheme.bodySmall,
-                        ),
-                        const SizedBox(height: 12),
-                        FilledButton.tonal(
-                          onPressed: () async {
-                            final ok = await libraryController
-                                .requestPermissionAndScan();
-                            if (!ok && context.mounted) {
-                              _showPermissionSnackBar(context);
-                            }
-                          },
-                          child: const Text('Conceder permissão'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-              ],
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
@@ -152,7 +80,7 @@ class FoldersScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        'Foco e velocidade',
+                        'Foco e privacidade',
                         style: theme.textTheme.titleMedium?.copyWith(
                           fontFamily: 'serif',
                           fontWeight: FontWeight.w600,
@@ -160,38 +88,13 @@ class FoldersScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Diferente de leitores que buscam o celular inteiro por padrão, aqui você escolhe exatamente onde estão seus livros e apostilas.',
+                        'Escolha exatamente as pastas onde estão seus PDFs e EPUBs. O aplicativo lê apenas os diretórios autorizados por você, mantendo a biblioteca rápida e organizada.',
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: colorScheme.onSurface.withValues(alpha: 0.78),
                         ),
                       ),
                     ],
                   ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Card(
-                child: SwitchListTile(
-                  value: scanAll,
-                  onChanged: (enabled) async {
-                    if (enabled && !libraryController.hasPermission) {
-                      final ok =
-                          await libraryController.requestPermissionAndScan();
-                      if (!ok) {
-                        if (context.mounted) {
-                          _showPermissionSnackBar(context);
-                        }
-                        return;
-                      }
-                    }
-                    await settingsController.setScanAllStorage(enabled);
-                    await libraryController.refreshLibrary();
-                  },
-                  title: const Text('Ler todos os documentos'),
-                  subtitle: const Text(
-                    'Busca PDFs e EPUBs em todo o armazenamento interno (pode ficar mais lento se houver muitos arquivos).',
-                  ),
-                  secondary: const Icon(Icons.storage_rounded),
                 ),
               ),
               const SizedBox(height: 20),
@@ -224,18 +127,14 @@ class FoldersScreen extends StatelessWidget {
                         ),
                         const SizedBox(height: 10),
                         Text(
-                          scanAll
-                              ? 'Varredura completa ativada'
-                              : 'Nenhuma pasta adicionada ainda',
+                          'Nenhuma pasta adicionada ainda',
                           style: theme.textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.w600,
                           ),
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          scanAll
-                              ? 'Você também pode adicionar pastas específicas para quando quiser desativar a varredura completa.'
-                              : 'Toque em "Adicionar pasta" para escolher onde seus PDFs ficam salvos.',
+                          'Toque em "Adicionar pasta" para escolher onde seus PDFs e EPUBs ficam salvos.',
                           textAlign: TextAlign.center,
                           style: theme.textTheme.bodySmall,
                         ),
@@ -254,11 +153,11 @@ class FoldersScreen extends StatelessWidget {
                           color: colorScheme.primary,
                         ),
                         title: Text(
-                          folder.split('/').where((e) => e.isNotEmpty).last,
+                          SafStorageService.formatFolderTitle(folder),
                           style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
                         subtitle: Text(
-                          folder,
+                          SafStorageService.formatFolderSubtitle(folder),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),

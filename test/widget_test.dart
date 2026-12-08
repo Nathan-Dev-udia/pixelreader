@@ -22,6 +22,7 @@ import 'package:pixelreader/core/services/file_fingerprint.dart';
 import 'package:pixelreader/core/services/google_drive_service.dart';
 import 'package:pixelreader/core/services/piper_voice_manager.dart';
 import 'package:pixelreader/core/services/quotes_export_service.dart';
+import 'package:pixelreader/core/services/saf_storage_service.dart';
 import 'package:pixelreader/core/services/settings_service.dart';
 import 'package:pixelreader/core/services/translation_service.dart';
 import 'package:pixelreader/core/services/tts_service.dart';
@@ -1455,6 +1456,12 @@ void main() {
   });
 
   group('GitHub App Updater', () {
+    test('isSelfUpdateEnabledForFlavor isolates self-update to github flavor', () {
+      expect(AppUpdateService.isSelfUpdateEnabledForFlavor('play'), isFalse);
+      expect(AppUpdateService.isSelfUpdateEnabledForFlavor('github'), isTrue);
+      expect(AppUpdateService.isSelfUpdateEnabledForFlavor(null), isFalse);
+    });
+
     test('parseBuildNumberFromTag extracts numeric CI build number', () {
       expect(AppUpdateService.parseBuildNumberFromTag('v1.0.14'), 14);
       expect(AppUpdateService.parseBuildNumberFromTag('1.0.4+9'), 9);
@@ -1715,7 +1722,7 @@ void main() {
     test('GoogleDriveService extracts fileId, lists folders and syncs appDataFolder', () async {
       expect(
         GoogleDriveService.extractDriveFileIdFromPath(
-          '/data/user/0/com.example.pixelreader/files/drive_books/1AbC_99.epub',
+          '/data/user/0/com.ondapixel.pixelreader/files/drive_books/1AbC_99.epub',
         ),
         '1AbC_99',
       );
@@ -2006,12 +2013,18 @@ void main() {
       expect(restored.fingerprint, '1000_abcd1234ef567890');
     });
 
-    test('SettingsController.clearAllSources resets folders and scanAllStorage', () async {
-      SharedPreferences.setMockInitialValues(<String, Object>{});
+    test('SettingsController keeps scanAllStorage disabled and clearAllSources resets folders', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'scan_all_storage': true,
+      });
       final controller = SettingsController(await SettingsService.create());
+      expect(controller.scanAllStorage, isFalse);
+      expect(controller.hasSourcesConfigured, isFalse);
+
       await controller.addWatchedFolder('/storage/emulated/0/Books');
       await controller.setScanAllStorage(true);
 
+      expect(controller.scanAllStorage, isFalse);
       expect(controller.hasSourcesConfigured, isTrue);
 
       await controller.clearAllSources();
@@ -2835,6 +2848,96 @@ Jambô Editora
       expect(
         controller.visibleBooks.map((b) => b.title).toList(),
         <String>['Quase Lá'],
+      );
+    });
+  });
+
+  group('SafStorageService helpers', () {
+    test('identifies content URIs and EPUB extensions including encoded URIs', () {
+      const safPdf =
+          'content://com.android.externalstorage.documents/tree/primary%3ALivros/document/primary%3ALivros%2FManual%20RPG.pdf';
+      const safEpub =
+          'content://com.android.externalstorage.documents/tree/primary%3ALivros/document/primary%3ALivros%2FDuna%20%5B2024%5D.epub';
+
+      expect(SafStorageService.isContentUri(safPdf), isTrue);
+      expect(SafStorageService.isContentUri('/storage/emulated/0/Livros/a.pdf'), isFalse);
+
+      expect(SafStorageService.isEpubPath(safEpub), isTrue);
+      expect(SafStorageService.isEpubPath(safPdf), isFalse);
+      expect(SafStorageService.isEpubPath('/books/duna.EPUB'), isTrue);
+
+      const epubBook = Book(
+        path: safEpub,
+        title: 'Duna',
+        folderPath: 'Livros',
+        fileSize: 2048,
+        modifiedAt: 1700000000000,
+      );
+      const pdfBook = Book(
+        path: safPdf,
+        title: 'Manual RPG',
+        folderPath: 'Livros',
+        fileSize: 4096,
+        modifiedAt: 1700000000000,
+      );
+      expect(epubBook.format, BookFormat.epub);
+      expect(pdfBook.format, BookFormat.pdf);
+    });
+
+    test('formats SAF folder titles, subtitles, display paths and default titles', () {
+      const internalSubfolderTree =
+          'content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FLivros%20RPG';
+      const internalRootTree =
+          'content://com.android.externalstorage.documents/tree/primary%3A';
+      const sdCardTree =
+          'content://com.android.externalstorage.documents/tree/1A2B-3C4D%3ABooks';
+      const safDocUri =
+          'content://com.android.externalstorage.documents/tree/primary%3ALivros/document/primary%3ALivros%2FMeu_Livro_De_RPG.epub';
+
+      expect(
+        SafStorageService.formatFolderTitle(internalSubfolderTree),
+        'Livros RPG',
+      );
+      expect(
+        SafStorageService.formatFolderSubtitle(internalSubfolderTree),
+        'Armazenamento interno/Documents/Livros RPG',
+      );
+      expect(
+        SafStorageService.formatFolderTitle(internalRootTree),
+        'Armazenamento interno',
+      );
+      expect(
+        SafStorageService.formatFolderSubtitle(internalRootTree),
+        'Armazenamento interno',
+      );
+      expect(
+        SafStorageService.formatFolderTitle(sdCardTree),
+        'Books',
+      );
+      expect(
+        SafStorageService.formatFolderSubtitle(sdCardTree),
+        'Armazenamento externo (1A2B-3C4D)/Books',
+      );
+      expect(
+        SafStorageService.formatDisplayPath(safDocUri),
+        'Armazenamento interno/Livros/Meu_Livro_De_RPG.epub',
+      );
+      expect(
+        SafStorageService.extractDefaultTitle(safDocUri),
+        'Meu Livro De RPG',
+      );
+
+      expect(
+        SafStorageService.formatFolderTitle('/home/nathan/Livros'),
+        'Livros',
+      );
+      expect(
+        SafStorageService.formatDisplayPath('/home/nathan/Livros/Guia.pdf'),
+        '/home/nathan/Livros/Guia.pdf',
+      );
+      expect(
+        SafStorageService.extractDefaultTitle('/home/nathan/Livros/Guia_RPG.pdf'),
+        'Guia RPG',
       );
     });
   });

@@ -6,7 +6,7 @@ Lista de tarefas e funcionalidades planejadas para a evolução do **PixelReader
 
 - [x] Configurar build do APK de release assinado no GitHub Actions (`arm64`) e publicação automática na aba Releases.
 - [x] Implementar verificação de atualização no app via GitHub Releases com instalador interno (`AppUpdateService` / `AppUpdateDialog`).
-- [ ] **Publicação na Google Play Store (em breve):** preparar publicação na Play Store, incluindo definição do `applicationId` definitivo no Android (ex.: `com.nathan.pixelreader`; requer atenção na migração de instalação sobre versões `com.example.pixelreader`) e geração de App Bundle (`.aab`) assinado.
+- [ ] **Publicação na Google Play Store (em andamento):** preparação técnica concluída — `applicationId` definido para `com.ondapixel.pixelreader`, acesso a arquivos migrado para SAF (`MANAGE_EXTERNAL_STORAGE` removido), flavors `play`/`github` configurados (`REQUEST_INSTALL_PACKAGES` e auto-atualizador isolados no flavor `github`) e workflow `.github/workflows/build-play-aab.yml` criado para gerar o `.aab` assinado. Pendentes: gerar o `.aab` assinado com a keystore de upload (via CI ou `android/key.properties`) e preencher ficha, Política de Privacidade e teste fechado no Play Console.
 - [ ] Criar skills do projeto no Antigravity (`.agents/skills/<nome>/SKILL.md`) para automatizar fluxos recorrentes.
 
 ## Base do Projeto e Persistência Local
@@ -15,6 +15,7 @@ Lista de tarefas e funcionalidades planejadas para a evolução do **PixelReader
 - [x] Estruturar arquitetura do app e persistência local (biblioteca, progresso, favoritos, estantes, desejos e cache de capas) 100% offline.
 - [x] Expandir persistência local para marcadores (`book_bookmarks`) e citações/destaques com notas (`book_quotes`).
 - [ ] Persistir histórico de palavras consultadas no dicionário.
+- [ ] Exportar e importar backup do banco de dados (biblioteca, progresso, citações, marcadores e prateleiras) para migração entre dispositivos.
 
 ## Biblioteca e Gerenciamento de Arquivos
 

@@ -1,4 +1,4 @@
-package com.example.pixelreader
+package com.ondapixel.pixelreader
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -47,11 +47,11 @@ class TtsPlaybackService : Service(), TextToSpeech.OnInitListener {
         private const val WAKE_LOCK_TAG = "PixelReader:TtsWakeLock"
         private const val WAKE_LOCK_TIMEOUT_MS = 30L * 60L * 1000L
 
-        private const val ACTION_START = "com.example.pixelreader.tts.ACTION_START"
-        private const val ACTION_TOGGLE = "com.example.pixelreader.tts.ACTION_TOGGLE"
-        private const val ACTION_NEXT = "com.example.pixelreader.tts.ACTION_NEXT"
-        private const val ACTION_PREV = "com.example.pixelreader.tts.ACTION_PREV"
-        private const val ACTION_STOP = "com.example.pixelreader.tts.ACTION_STOP"
+        private const val ACTION_START = "com.ondapixel.pixelreader.tts.ACTION_START"
+        private const val ACTION_TOGGLE = "com.ondapixel.pixelreader.tts.ACTION_TOGGLE"
+        private const val ACTION_NEXT = "com.ondapixel.pixelreader.tts.ACTION_NEXT"
+        private const val ACTION_PREV = "com.ondapixel.pixelreader.tts.ACTION_PREV"
+        private const val ACTION_STOP = "com.ondapixel.pixelreader.tts.ACTION_STOP"
 
         private val mainHandler = Handler(Looper.getMainLooper())
         private val stateLock = Any()

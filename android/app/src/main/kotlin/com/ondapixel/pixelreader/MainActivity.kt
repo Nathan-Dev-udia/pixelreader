@@ -1,5 +1,6 @@
-package com.example.pixelreader
+package com.ondapixel.pixelreader
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
@@ -19,18 +20,22 @@ import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     companion object {
-        private const val UPDATER_CHANNEL = "com.example.pixelreader/updater"
-        private const val TTS_CHANNEL = "com.example.pixelreader/tts"
-        private const val TTS_EVENTS_CHANNEL = "com.example.pixelreader/tts_events"
-        private const val VOLUME_KEYS_CHANNEL = "com.example.pixelreader/volume_keys"
-        private const val VOLUME_KEYS_EVENTS_CHANNEL = "com.example.pixelreader/volume_keys_events"
+        private const val UPDATER_CHANNEL = "com.ondapixel.pixelreader/updater"
+        private const val TTS_CHANNEL = "com.ondapixel.pixelreader/tts"
+        private const val TTS_EVENTS_CHANNEL = "com.ondapixel.pixelreader/tts_events"
+        private const val VOLUME_KEYS_CHANNEL = "com.ondapixel.pixelreader/volume_keys"
+        private const val VOLUME_KEYS_EVENTS_CHANNEL = "com.ondapixel.pixelreader/volume_keys_events"
+        private const val SAF_CHANNEL = "com.ondapixel.pixelreader/saf"
         private const val REQ_INSTALL_PERMISSION = 4203
+        private const val REQ_PICK_SAF_FOLDER = 4204
     }
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val safExecutor = Executors.newFixedThreadPool(2)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingInstallResult: MethodChannel.Result? = null
     private var pendingInstallApkPath: String? = null
+    private var pendingSafPickResult: MethodChannel.Result? = null
     @Volatile
     private var interceptVolumeKeys: Boolean = false
     @Volatile
@@ -41,7 +46,18 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATER_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "isSelfUpdateEnabled" -> {
+                        result.success(BuildConfig.ENABLE_SELF_UPDATE)
+                    }
                     "installApk" -> {
+                        if (!BuildConfig.ENABLE_SELF_UPDATE) {
+                            result.error(
+                                "SELF_UPDATE_DISABLED",
+                                "Self-update is disabled in this distribution.",
+                                null,
+                            )
+                            return@setMethodCallHandler
+                        }
                         val filePath = call.argument<String>("filePath")
                         if (filePath.isNullOrBlank()) {
                             result.error("INVALID_ARGS", "filePath is required.", null)
@@ -91,6 +107,164 @@ class MainActivity : FlutterActivity() {
                     volumeKeyEventSink = null
                 }
             })
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SAF_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                handleSafMethodCall(call, result)
+            }
+    }
+
+    private fun handleSafMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "pickFolder" -> {
+                pendingSafPickResult?.success(null)
+                pendingSafPickResult = result
+                try {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                        addFlags(
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION,
+                        )
+                    }
+                    startActivityForResult(intent, REQ_PICK_SAF_FOLDER)
+                } catch (t: Throwable) {
+                    pendingSafPickResult = null
+                    result.error(
+                        "SAF_PICK_ERROR",
+                        t.message ?: "Não foi possível abrir o seletor de pastas.",
+                        null,
+                    )
+                }
+            }
+            "releaseFolder" -> {
+                val uri = call.argument<String>("uri")
+                if (!uri.isNullOrBlank()) {
+                    SafStorageHelper.releasePersistablePermission(applicationContext, uri)
+                }
+                result.success(true)
+            }
+            "getPersistedFolders" -> {
+                result.success(SafStorageHelper.getPersistedFolders(applicationContext))
+            }
+            "scanTree" -> {
+                val treeUri = call.argument<String>("treeUri")
+                if (treeUri.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "treeUri is required.", null)
+                    return
+                }
+                safExecutor.execute {
+                    try {
+                        val scanned = SafStorageHelper.scanTree(applicationContext, treeUri)
+                        mainHandler.post { result.success(scanned) }
+                    } catch (t: Throwable) {
+                        mainHandler.post {
+                            result.error(
+                                "SAF_SCAN_ERROR",
+                                t.message ?: "Falha ao escanear pasta.",
+                                null,
+                            )
+                        }
+                    }
+                }
+            }
+            "materializeToCache" -> {
+                val uri = call.argument<String>("uri")
+                if (uri.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "uri is required.", null)
+                    return
+                }
+                val fileSize = (call.argument<Number>("fileSize")?.toLong()) ?: 0L
+                val modifiedAt = (call.argument<Number>("modifiedAt")?.toLong()) ?: 0L
+                val extension = call.argument<String>("extension") ?: ".pdf"
+                safExecutor.execute {
+                    try {
+                        val path = SafStorageHelper.materializeToCache(
+                            context = applicationContext,
+                            docUriString = uri,
+                            fileSize = fileSize,
+                            modifiedAt = modifiedAt,
+                            extension = extension,
+                        )
+                        mainHandler.post { result.success(path) }
+                    } catch (t: Throwable) {
+                        mainHandler.post {
+                            result.error(
+                                "SAF_MATERIALIZE_ERROR",
+                                t.message ?: "Falha ao preparar arquivo para leitura.",
+                                null,
+                            )
+                        }
+                    }
+                }
+            }
+            "copyToTempFile" -> {
+                val uri = call.argument<String>("uri")
+                if (uri.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "uri is required.", null)
+                    return
+                }
+                val extension = call.argument<String>("extension") ?: ".epub"
+                safExecutor.execute {
+                    try {
+                        val path = SafStorageHelper.copyToTempFile(
+                            context = applicationContext,
+                            docUriString = uri,
+                            extension = extension,
+                        )
+                        mainHandler.post { result.success(path) }
+                    } catch (t: Throwable) {
+                        mainHandler.post {
+                            result.error(
+                                "SAF_COPY_TEMP_ERROR",
+                                t.message ?: "Falha ao copiar arquivo temporário.",
+                                null,
+                            )
+                        }
+                    }
+                }
+            }
+            "renderPdfCover" -> {
+                val uri = call.argument<String>("uri")
+                val targetPath = call.argument<String>("targetPath")
+                if (uri.isNullOrBlank() || targetPath.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "uri and targetPath are required.", null)
+                    return
+                }
+                val targetWidth = (call.argument<Number>("targetWidth")?.toInt()) ?: 240
+                safExecutor.execute {
+                    val ok = SafStorageHelper.renderPdfCover(
+                        context = applicationContext,
+                        docUriString = uri,
+                        targetPath = targetPath,
+                        targetWidth = targetWidth,
+                    )
+                    mainHandler.post { result.success(ok) }
+                }
+            }
+            "deleteDocument" -> {
+                val uri = call.argument<String>("uri")
+                if (uri.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "uri is required.", null)
+                    return
+                }
+                val fileSize = (call.argument<Number>("fileSize")?.toLong()) ?: 0L
+                val modifiedAt = (call.argument<Number>("modifiedAt")?.toLong()) ?: 0L
+                val extension = call.argument<String>("extension") ?: ".pdf"
+                safExecutor.execute {
+                    val ok = SafStorageHelper.deleteDocument(
+                        context = applicationContext,
+                        docUriString = uri,
+                        fileSize = fileSize,
+                        modifiedAt = modifiedAt,
+                        extension = extension,
+                    )
+                    mainHandler.post { result.success(ok) }
+                }
+            }
+            else -> result.notImplemented()
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -260,6 +434,23 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK_SAF_FOLDER) {
+            val pendingResult = pendingSafPickResult ?: return
+            pendingSafPickResult = null
+            val treeUri = if (resultCode == Activity.RESULT_OK) data?.data else null
+            if (treeUri != null) {
+                SafStorageHelper.takePersistablePermission(
+                    context = applicationContext,
+                    treeUri = treeUri,
+                    intentFlags = data?.flags ?: 0,
+                )
+                pendingResult.success(treeUri.toString())
+            } else {
+                pendingResult.success(null)
+            }
+            return
+        }
+
         if (requestCode != REQ_INSTALL_PERMISSION) return
 
         val pendingResult = pendingInstallResult ?: return
@@ -332,7 +523,9 @@ class MainActivity : FlutterActivity() {
         interceptVolumeKeys = false
         volumeKeyEventSink = null
         TtsPlaybackService.eventSink = null
+        pendingSafPickResult = null
         executor.shutdown()
+        safExecutor.shutdown()
         super.onDestroy()
     }
 }

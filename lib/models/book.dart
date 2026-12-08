@@ -1,3 +1,5 @@
+import '../core/services/saf_storage_service.dart';
+
 /// Formatos de livro/documento suportados na biblioteca.
 enum BookFormat {
   pdf,
@@ -94,7 +96,7 @@ class Book {
 
   /// Formato detectado pela extensão do arquivo.
   BookFormat get format {
-    return path.toLowerCase().endsWith('.epub')
+    return SafStorageService.isEpubPath(path)
         ? BookFormat.epub
         : BookFormat.pdf;
   }

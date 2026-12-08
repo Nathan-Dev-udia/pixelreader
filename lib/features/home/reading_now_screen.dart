@@ -155,22 +155,9 @@ class ReadingNowScreen extends StatelessWidget {
   }
 
   Future<void> _pickFolderDirectly() async {
-    if (!libraryController.hasPermission) {
-      final granted = await libraryController.requestPermissionAndScan();
-      if (!granted) return;
-    }
     final dir = await FolderPickerService.pickFolderPath();
     if (dir == null) return;
     await settingsController.addWatchedFolder(dir);
-    await libraryController.refreshLibrary();
-  }
-
-  Future<void> _enableScanAllStorage() async {
-    if (!libraryController.hasPermission) {
-      final granted = await libraryController.requestPermissionAndScan();
-      if (!granted) return;
-    }
-    await settingsController.setScanAllStorage(true);
     await libraryController.refreshLibrary();
   }
 
@@ -396,7 +383,7 @@ class ReadingNowScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Escolha onde estão seus livros e PDFs ou habilite a leitura de todos os documentos do aparelho.',
+                  'Escolha uma ou mais pastas com seus PDFs e EPUBs para começar sua leitura.',
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: colorScheme.onSurface.withValues(alpha: 0.78),
                     height: 1.45,
@@ -410,15 +397,6 @@ class ReadingNowScreen extends StatelessWidget {
                     onPressed: _pickFolderDirectly,
                     icon: const Icon(Icons.create_new_folder_outlined),
                     label: const Text('Escolher pasta de livros'),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: _enableScanAllStorage,
-                    icon: const Icon(Icons.storage_rounded),
-                    label: const Text('Ler todos os documentos'),
                   ),
                 ),
               ],

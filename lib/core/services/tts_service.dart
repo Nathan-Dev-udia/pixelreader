@@ -188,9 +188,9 @@ class TtsService extends ChangeNotifier {
   static final TtsService instance = TtsService._();
 
   static const MethodChannel _methodChannel =
-      MethodChannel('com.example.pixelreader/tts');
+      MethodChannel('com.ondapixel.pixelreader/tts');
   static const EventChannel _eventsChannel =
-      EventChannel('com.example.pixelreader/tts_events');
+      EventChannel('com.ondapixel.pixelreader/tts_events');
 
   TtsPlaybackState _state = const TtsPlaybackState();
   StreamSubscription<dynamic>? _eventsSubscription;

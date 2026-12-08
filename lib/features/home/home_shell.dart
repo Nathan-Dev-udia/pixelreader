@@ -86,6 +86,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _checkAppUpdatesOnStartup() async {
+    if (!AppUpdateService.isSelfUpdateEnabled) return;
     if (kIsWeb || !Platform.isAndroid || !mounted) return;
     try {
       final whatsNew = await _updateService.consumeWhatsNewIfUpdated();

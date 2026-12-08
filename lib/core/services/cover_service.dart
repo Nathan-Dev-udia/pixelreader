@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import 'epub_parser.dart';
+import 'saf_storage_service.dart';
 
 class _EncodeCoverRequest {
   const _EncodeCoverRequest({
@@ -144,17 +145,75 @@ class CoverService {
 
   Future<void> _runJob(_CoverJob job) async {
     try {
+      if (SafStorageService.isContentUri(job.bookPath)) {
+        if (SafStorageService.isEpubPath(job.bookPath)) {
+          await _runSafEpubJob(job);
+        } else {
+          await _runSafPdfJob(job);
+        }
+        return;
+      }
+
       if (!await File(job.bookPath).exists()) {
         job.completer.complete(null);
         return;
       }
 
-      if (job.bookPath.toLowerCase().endsWith('.epub')) {
+      if (SafStorageService.isEpubPath(job.bookPath)) {
         await _runEpubJob(job);
       } else {
         await _runPdfJob(job);
       }
     } catch (_) {
+      job.completer.complete(null);
+    }
+  }
+
+  Future<void> _runSafEpubJob(_CoverJob job) async {
+    String? tempPath;
+    try {
+      tempPath = await SafStorageService.copyToTempFile(
+        job.bookPath,
+        extension: '.epub',
+      );
+      if (tempPath == null || tempPath.isEmpty) {
+        job.completer.complete(null);
+        return;
+      }
+      final coverBytes = await EpubParser.extractCoverBytes(tempPath);
+      if (coverBytes == null) {
+        job.completer.complete(null);
+        return;
+      }
+      final jpgBytes = await compute(_resizeImageToCoverJpg, coverBytes);
+      if (jpgBytes == null) {
+        job.completer.complete(null);
+        return;
+      }
+      await File(job.targetPath).writeAsBytes(jpgBytes, flush: false);
+      job.completer.complete(job.targetPath);
+    } finally {
+      if (tempPath != null && tempPath.isNotEmpty) {
+        try {
+          final tempFile = File(tempPath);
+          if (await tempFile.exists()) {
+            await tempFile.delete();
+          }
+        } catch (_) {
+        }
+      }
+    }
+  }
+
+  Future<void> _runSafPdfJob(_CoverJob job) async {
+    final ok = await SafStorageService.renderPdfCover(
+      uri: job.bookPath,
+      targetPath: job.targetPath,
+      targetWidth: _targetCoverWidth.round(),
+    );
+    if (ok && await File(job.targetPath).exists()) {
+      job.completer.complete(job.targetPath);
+    } else {
       job.completer.complete(null);
     }
   }

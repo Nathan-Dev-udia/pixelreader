@@ -1,0 +1,90 @@
+name: Build Google Play App Bundle (.aab)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Version name (ex.: 1.0.0). Se vazio, usa 1.0.<run_number>'
+        required: false
+        default: ''
+      version_code:
+        description: 'Version code inteiro (ex.: 1). Se vazio, usa <run_number>'
+        required: false
+        default: ''
+
+jobs:
+  build-play-aab:
+    name: Build Signed Play Store AAB (flavor play)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: 'gradle'
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/gradle/wrapper/gradle-wrapper.properties
+            pubspec.lock
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.7'
+          channel: stable
+          cache: true
+
+      - name: Configure Android signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          missing=0
+          for var in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_PASSWORD KEY_ALIAS; do
+            eval "val=\${$var}"
+            if [ -z "$val" ]; then
+              echo "::error::Missing required Android signing secret: $var"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > android/app/upload-keystore.jks
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' \
+            "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > android/key.properties
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze code
+        run: flutter analyze
+
+      - name: Run tests
+        run: flutter test
+
+      - name: Build Android App Bundle (flavor play)
+        env:
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          VERSION_NAME="${INPUT_VERSION_NAME:-1.0.$RUN_NUMBER}"
+          VERSION_CODE="${INPUT_VERSION_CODE:-$RUN_NUMBER}"
+          flutter build appbundle --release --flavor play \
+            --build-name="$VERSION_NAME" \
+            --build-number="$VERSION_CODE"
+
+      - name: Upload Play Store AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PixelReader-play-release-aab
+          path: build/app/outputs/bundle/playRelease/app-play-release.aab
+          retention-days: 30

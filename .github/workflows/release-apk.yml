@@ -69,11 +69,11 @@ jobs:
       - name: Run tests
         run: flutter test
 
-      - name: Build Android release APK (arm64)
-        run: flutter build apk --release --target-platform android-arm64 --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }}
+      - name: Build Android release APK (arm64, flavor github)
+        run: flutter build apk --release --flavor github --target-platform android-arm64 --build-name=1.0.${{ github.run_number }} --build-number=${{ github.run_number }}
 
       - name: Prepare release artifact
-        run: cp build/app/outputs/flutter-apk/app-release.apk build/app/outputs/flutter-apk/PixelReader-arm64.apk
+        run: cp build/app/outputs/flutter-apk/app-github-release.apk build/app/outputs/flutter-apk/PixelReader-arm64.apk
 
       - name: Generate release notes
         run: |

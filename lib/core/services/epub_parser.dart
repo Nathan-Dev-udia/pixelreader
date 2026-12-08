@@ -88,12 +88,28 @@ class _ManifestItem {
   final String properties;
 }
 
+class _ParseFileRequest {
+  const _ParseFileRequest({
+    required this.filePath,
+    this.fallbackTitle,
+  });
+
+  final String filePath;
+  final String? fallbackTitle;
+}
+
 /// Parser leve de arquivos EPUB executando em Isolate (`compute`).
 class EpubParser {
   const EpubParser._();
 
-  static Future<EpubBookData> parseFile(String filePath) {
-    return compute(_parseFileInIsolate, filePath);
+  static Future<EpubBookData> parseFile(
+    String filePath, {
+    String? fallbackTitle,
+  }) {
+    return compute(
+      _parseFileInIsolate,
+      _ParseFileRequest(filePath: filePath, fallbackTitle: fallbackTitle),
+    );
   }
 
   /// Faz parse direto a partir de bytes em memória (útil também em testes).
@@ -228,9 +244,12 @@ class EpubParser {
   }
 }
 
-Future<EpubBookData> _parseFileInIsolate(String filePath) async {
-  final bytes = await File(filePath).readAsBytes();
-  final fallback = p.basenameWithoutExtension(filePath).replaceAll('_', ' ').trim();
+Future<EpubBookData> _parseFileInIsolate(_ParseFileRequest request) async {
+  final bytes = await File(request.filePath).readAsBytes();
+  final customFallback = request.fallbackTitle?.trim();
+  final fallback = (customFallback != null && customFallback.isNotEmpty)
+      ? customFallback
+      : p.basenameWithoutExtension(request.filePath).replaceAll('_', ' ').trim();
   return EpubParser.parseBytes(bytes, fallbackTitle: fallback);
 }
 

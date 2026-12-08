@@ -228,22 +228,9 @@ class _LibraryScreenState extends State<LibraryScreen>
   }
 
   Future<void> _pickFolderDirectly() async {
-    if (!widget.libraryController.hasPermission) {
-      final granted = await widget.libraryController.requestPermissionAndScan();
-      if (!granted) return;
-    }
     final dir = await FolderPickerService.pickFolderPath();
     if (dir == null) return;
     await widget.settingsController.addWatchedFolder(dir);
-    await widget.libraryController.refreshLibrary();
-  }
-
-  Future<void> _enableScanAllStorage() async {
-    if (!widget.libraryController.hasPermission) {
-      final granted = await widget.libraryController.requestPermissionAndScan();
-      if (!granted) return;
-    }
-    await widget.settingsController.setScanAllStorage(true);
     await widget.libraryController.refreshLibrary();
   }
 
@@ -319,7 +306,6 @@ class _LibraryScreenState extends State<LibraryScreen>
             : !settings.hasSourcesConfigured && library.allBooks.isEmpty
                 ? _EmptySetupState(
                     onPickFolder: _pickFolderDirectly,
-                    onScanAll: _enableScanAllStorage,
                   )
                 : RefreshIndicator(
                     onRefresh: library.refreshLibrary,
@@ -776,11 +762,9 @@ class _SearchBar extends StatelessWidget {
 class _EmptySetupState extends StatelessWidget {
   const _EmptySetupState({
     required this.onPickFolder,
-    required this.onScanAll,
   });
 
   final VoidCallback onPickFolder;
-  final VoidCallback onScanAll;
 
   @override
   Widget build(BuildContext context) {
@@ -824,7 +808,7 @@ class _EmptySetupState extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(
-                'Escolha uma ou mais pastas com seus PDFs para manter a biblioteca rápida e organizada, ou habilite a leitura de todos os documentos do aparelho.',
+                'Escolha uma ou mais pastas com seus PDFs e EPUBs para manter a biblioteca rápida e organizada.',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: colorScheme.onSurface.withValues(alpha: 0.78),
                   height: 1.45,
@@ -838,15 +822,6 @@ class _EmptySetupState extends StatelessWidget {
                   onPressed: onPickFolder,
                   icon: const Icon(Icons.create_new_folder_outlined),
                   label: const Text('Escolher pasta de livros'),
-                ),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: onScanAll,
-                  icon: const Icon(Icons.storage_rounded),
-                  label: const Text('Ler todos os documentos'),
                 ),
               ),
             ],

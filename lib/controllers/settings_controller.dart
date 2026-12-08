@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../core/services/saf_storage_service.dart';
 import '../core/services/settings_service.dart';
 import '../core/theme/app_theme.dart';
 import '../models/reader_typography.dart';
@@ -8,7 +9,6 @@ import '../models/reader_typography.dart';
 class SettingsController extends ChangeNotifier {
   SettingsController(this._service)
       : _watchedFolders = _service.getWatchedFolders(),
-        _scanAllStorage = _service.getScanAllStorage(),
         _appThemeStyle = _service.getAppThemeStyle(),
         _readingTheme = _service.getReadingTheme(),
         _libraryViewMode = _service.getLibraryViewMode(),
@@ -22,7 +22,6 @@ class SettingsController extends ChangeNotifier {
   final SettingsService _service;
 
   List<String> _watchedFolders;
-  bool _scanAllStorage;
   AppThemeStyle _appThemeStyle;
   ReadingTheme _readingTheme;
   LibraryViewMode _libraryViewMode;
@@ -34,7 +33,7 @@ class SettingsController extends ChangeNotifier {
   String _ttsEngine;
 
   List<String> get watchedFolders => List<String>.unmodifiable(_watchedFolders);
-  bool get scanAllStorage => _scanAllStorage;
+  bool get scanAllStorage => false;
   AppThemeStyle get appThemeStyle => _appThemeStyle;
   ThemeMode get appThemeMode => switch (_appThemeStyle) {
         AppThemeStyle.day || AppThemeStyle.paper => ThemeMode.light,
@@ -50,7 +49,7 @@ class SettingsController extends ChangeNotifier {
   String? get ttsVoiceName => _ttsVoiceName;
   String get ttsEngine => _ttsEngine;
 
-  bool get hasSourcesConfigured => _scanAllStorage || _watchedFolders.isNotEmpty;
+  bool get hasSourcesConfigured => _watchedFolders.isNotEmpty;
 
   Future<bool> addWatchedFolder(String folderPath) async {
     final normalized = _normalizePath(folderPath);
@@ -69,23 +68,27 @@ class SettingsController extends ChangeNotifier {
         .where((folder) => folder != normalized)
         .toList(growable: false);
     await _service.setWatchedFolders(_watchedFolders);
+    if (SafStorageService.isContentUri(normalized)) {
+      await SafStorageService.releaseFolder(normalized);
+    }
     notifyListeners();
   }
 
   Future<void> setScanAllStorage(bool value) async {
-    if (_scanAllStorage == value) return;
-    _scanAllStorage = value;
-    await _service.setScanAllStorage(value);
+    await _service.setScanAllStorage(false);
     notifyListeners();
   }
 
   Future<void> clearAllSources() async {
+    final previousFolders = _watchedFolders;
     _watchedFolders = const <String>[];
-    _scanAllStorage = false;
     notifyListeners();
     await Future.wait(<Future<void>>[
       _service.setWatchedFolders(const <String>[]),
       _service.setScanAllStorage(false),
+      for (final folder in previousFolders)
+        if (SafStorageService.isContentUri(folder))
+          SafStorageService.releaseFolder(folder),
     ]);
   }
 

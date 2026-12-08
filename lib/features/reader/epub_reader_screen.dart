@@ -9,6 +9,7 @@ import '../../controllers/settings_controller.dart';
 import '../../core/database/app_database.dart';
 import '../../core/services/cover_service.dart';
 import '../../core/services/epub_parser.dart';
+import '../../core/services/saf_storage_service.dart';
 import '../../core/services/tts_service.dart';
 import '../../core/services/tts_text_chunker.dart';
 import '../../core/services/volume_key_service.dart';
@@ -370,7 +371,15 @@ class _EpubReaderScreenState extends State<EpubReaderScreen> {
 
   Future<void> _loadBook() async {
     try {
-      final parsed = await EpubParser.parseFile(widget.book.path);
+      final readablePath = await SafStorageService.resolveReadablePath(
+        widget.book.path,
+        fileSize: widget.book.fileSize,
+        modifiedAt: widget.book.modifiedAt,
+      );
+      final parsed = await EpubParser.parseFile(
+        readablePath,
+        fallbackTitle: widget.book.title,
+      );
       if (!mounted) return;
       final total = parsed.chapters.length;
       setState(() {

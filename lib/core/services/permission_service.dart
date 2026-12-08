@@ -1,38 +1,14 @@
-import 'dart:io';
-
 import 'package:permission_handler/permission_handler.dart';
 
-/// Gerencia permissões de leitura de arquivos no armazenamento Android.
+/// Gerencia permissões de acesso a arquivos.
+/// Com SAF (Storage Access Framework), o acesso é concedido por pasta via
+/// seletor nativo sem exigir permissões globais de armazenamento.
 class PermissionService {
   const PermissionService._();
 
-  static Future<bool> hasStoragePermission() async {
-    if (!Platform.isAndroid) return true;
+  static Future<bool> hasStoragePermission() async => true;
 
-    if (await Permission.manageExternalStorage.isGranted) {
-      return true;
-    }
-    if (await Permission.storage.isGranted) {
-      return true;
-    }
-    return false;
-  }
-
-  static Future<bool> requestStoragePermission() async {
-    if (!Platform.isAndroid) return true;
-
-    if (await hasStoragePermission()) {
-      return true;
-    }
-
-    final manageStatus = await Permission.manageExternalStorage.request();
-    if (manageStatus.isGranted) {
-      return true;
-    }
-
-    final storageStatus = await Permission.storage.request();
-    return storageStatus.isGranted;
-  }
+  static Future<bool> requestStoragePermission() async => true;
 
   static Future<bool> openSettings() {
     return openAppSettings();

@@ -9,6 +9,7 @@ import '../../controllers/library_controller.dart';
 import '../../controllers/settings_controller.dart';
 import '../../core/database/app_database.dart';
 import '../../core/services/cover_service.dart';
+import '../../core/services/saf_storage_service.dart';
 import '../../core/services/tts_service.dart';
 import '../../core/services/tts_text_chunker.dart';
 import '../../core/services/volume_key_service.dart';
@@ -113,6 +114,8 @@ class _ReaderScreenState extends State<ReaderScreen> {
   List<BookBookmark> _bookmarks = const <BookBookmark>[];
   List<BookQuote> _quotes = const <BookQuote>[];
   StreamSubscription<VolumeKeyDirection>? _volumeKeySub;
+  String? _resolvedFilePath;
+  String? _resolveError;
 
   @override
   void initState() {
@@ -121,11 +124,36 @@ class _ReaderScreenState extends State<ReaderScreen> {
     _currentPage = widget.book.currentPage < 1 ? 1 : widget.book.currentPage;
     _pageCount = widget.book.pageCount;
     _isFavorite = widget.book.isFavorite;
+    if (!SafStorageService.isContentUri(widget.book.path)) {
+      _resolvedFilePath = widget.book.path;
+    } else {
+      _resolveBookFile();
+    }
     TtsService.instance.ensureListening();
     TtsService.instance.addListener(_onTtsChanged);
     _volumeKeySub = VolumeKeyService.instance.events.listen(_onVolumeKey);
     _syncVolumeKeyInterception();
     _loadAnnotations();
+  }
+
+  Future<void> _resolveBookFile() async {
+    try {
+      final path = await SafStorageService.resolveReadablePath(
+        widget.book.path,
+        fileSize: widget.book.fileSize,
+        modifiedAt: widget.book.modifiedAt,
+      );
+      if (!mounted) return;
+      setState(() {
+        _resolvedFilePath = path;
+        _resolveError = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _resolveError = '$error';
+      });
+    }
   }
 
   void _syncVolumeKeyInterception() {
@@ -949,6 +977,69 @@ class _ReaderScreenState extends State<ReaderScreen> {
       animation: widget.settingsController,
       builder: (context, _) {
         final readingTheme = widget.settingsController.readingTheme;
+        if (_resolveError != null) {
+          return Scaffold(
+            backgroundColor: readingTheme.viewerBackground,
+            appBar: AppBar(
+              title: Text(
+                widget.book.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    const Icon(Icons.error_outline_rounded, size: 48),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Não foi possível abrir o documento',
+                      style: Theme.of(context).textTheme.titleMedium,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _resolveError!,
+                      style: Theme.of(context).textTheme.bodySmall,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.tonal(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('Voltar'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        final resolvedFilePath = _resolvedFilePath;
+        if (resolvedFilePath == null) {
+          return Scaffold(
+            backgroundColor: readingTheme.viewerBackground,
+            body: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Preparando documento...',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: readingTheme.chromeForeground,
+                        ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
         final colorFilter = readingTheme.pageColorFilter;
         final ttsState = TtsService.instance.state;
         final isTtsActive = ttsState.isActiveForBook(widget.book.path);
@@ -961,7 +1052,7 @@ class _ReaderScreenState extends State<ReaderScreen> {
         final Widget viewer = ColorFiltered(
           colorFilter: colorFilter ?? _identityColorFilter,
           child: PdfViewer.file(
-            widget.book.path,
+            resolvedFilePath,
             controller: _viewerController,
             initialPageNumber: _currentPage,
             params: PdfViewerParams(

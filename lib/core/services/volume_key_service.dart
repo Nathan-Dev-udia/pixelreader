@@ -13,9 +13,9 @@ class VolumeKeyService {
   static final VolumeKeyService instance = VolumeKeyService._();
 
   static const MethodChannel _methodChannel =
-      MethodChannel('com.example.pixelreader/volume_keys');
+      MethodChannel('com.ondapixel.pixelreader/volume_keys');
   static const EventChannel _eventsChannel =
-      EventChannel('com.example.pixelreader/volume_keys_events');
+      EventChannel('com.ondapixel.pixelreader/volume_keys_events');
 
   Stream<VolumeKeyDirection>? _eventsStream;
 

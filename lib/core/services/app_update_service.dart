@@ -76,8 +76,16 @@ class AppUpdateService {
   static const String _userAgent = 'PixelReader-AutoUpdater/1.0';
   static const String _updatesFolderName = 'pixelreader_updates';
   static const MethodChannel _defaultChannel = MethodChannel(
-    'com.example.pixelreader/updater',
+    'com.ondapixel.pixelreader/updater',
   );
+
+  static bool isSelfUpdateEnabledForFlavor(String? flavor) {
+    if (flavor == 'github') return true;
+    if (flavor == 'play') return false;
+    return const bool.fromEnvironment('ENABLE_SELF_UPDATE', defaultValue: false);
+  }
+
+  static bool get isSelfUpdateEnabled => isSelfUpdateEnabledForFlavor(appFlavor);
 
   static const String _lastSeenBuildKey = 'update_last_seen_build';
   static const String _pendingTagKey = 'update_pending_tag';
@@ -101,7 +109,7 @@ class AppUpdateService {
     } on MissingPluginException {
       return PackageInfo(
         appName: 'PixelReader',
-        packageName: 'com.example.pixelreader',
+        packageName: 'com.ondapixel.pixelreader',
         version: '1.0.0',
         buildNumber: '1',
       );

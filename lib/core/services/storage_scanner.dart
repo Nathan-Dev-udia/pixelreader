@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import 'file_fingerprint.dart';
+import 'saf_storage_service.dart';
 
 /// Metadados leves retornados pelo scanner em isolate separado.
 class ScannedPdf {
@@ -42,20 +43,54 @@ class StorageScanner {
 
   static Future<List<ScannedPdf>> scan({
     required List<String> folders,
-    required bool scanAllStorage,
-  }) {
-    final roots = scanAllStorage
-        ? const <String>[androidPrimaryStorage]
-        : folders.where((folder) => folder.trim().isNotEmpty).toList(growable: false);
-
-    if (roots.isEmpty) {
-      return Future<List<ScannedPdf>>.value(const <ScannedPdf>[]);
+    bool scanAllStorage = false,
+  }) async {
+    final normalizedFolders = folders
+        .where((folder) => folder.trim().isNotEmpty)
+        .toList(growable: false);
+    if (normalizedFolders.isEmpty && !scanAllStorage) {
+      return const <ScannedPdf>[];
     }
 
-    return compute(
-      _scanInIsolate,
-      _ScanRequest(roots: roots, scanAllStorage: scanAllStorage),
-    );
+    final safTrees = <String>[];
+    final localRoots = <String>[];
+    for (final folder in normalizedFolders) {
+      if (SafStorageService.isContentUri(folder)) {
+        safTrees.add(folder);
+      } else {
+        localRoots.add(folder);
+      }
+    }
+
+    final results = <ScannedPdf>[];
+    final seenPaths = <String>{};
+
+    for (final treeUri in safTrees) {
+      final safScanned = await SafStorageService.scanTree(treeUri);
+      for (final file in safScanned) {
+        if (seenPaths.add(file.path)) {
+          results.add(file);
+        }
+      }
+    }
+
+    final rootsToScan = scanAllStorage
+        ? const <String>[androidPrimaryStorage]
+        : localRoots;
+
+    if (rootsToScan.isNotEmpty) {
+      final localScanned = await compute(
+        _scanInIsolate,
+        _ScanRequest(roots: rootsToScan, scanAllStorage: scanAllStorage),
+      );
+      for (final file in localScanned) {
+        if (seenPaths.add(file.path)) {
+          results.add(file);
+        }
+      }
+    }
+
+    return results;
   }
 }
 

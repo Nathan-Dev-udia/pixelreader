@@ -8,6 +8,7 @@ import '../core/services/book_metadata_service.dart';
 import '../core/services/cover_service.dart';
 import '../core/services/google_drive_service.dart';
 import '../core/services/permission_service.dart';
+import '../core/services/saf_storage_service.dart';
 import '../core/services/storage_scanner.dart';
 import '../models/book.dart';
 import '../models/shelf.dart';
@@ -346,13 +347,13 @@ class LibraryController extends ChangeNotifier {
     try {
       final scanned = await StorageScanner.scan(
         folders: _settings.watchedFolders,
-        scanAllStorage: _settings.scanAllStorage,
+        scanAllStorage: false,
       );
 
       await _database.syncScannedFiles(
         scannedFiles: scanned,
         activeRoots: _settings.watchedFolders,
-        scannedAllStorage: _settings.scanAllStorage,
+        scannedAllStorage: false,
       );
 
       _allBooks = await _database.getAllBooks();
@@ -822,13 +823,24 @@ class LibraryController extends ChangeNotifier {
 
   /// Apaga o arquivo físico do aparelho e remove registro + histórico local.
   Future<String?> deleteBookFromDevice(Book book) async {
-    try {
-      final file = File(book.path);
-      if (await file.exists()) {
-        await file.delete();
+    if (SafStorageService.isContentUri(book.path)) {
+      final deleted = await SafStorageService.deleteDocument(
+        book.path,
+        fileSize: book.fileSize,
+        modifiedAt: book.modifiedAt,
+      );
+      if (!deleted) {
+        return 'Não foi possível apagar o arquivo selecionado.';
       }
-    } on FileSystemException catch (error) {
-      return 'Não foi possível apagar o arquivo: ${error.message}';
+    } else {
+      try {
+        final file = File(book.path);
+        if (await file.exists()) {
+          await file.delete();
+        }
+      } on FileSystemException catch (error) {
+        return 'Não foi possível apagar o arquivo: ${error.message}';
+      }
     }
 
     final customCover = book.customCoverPath;

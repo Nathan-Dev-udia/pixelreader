@@ -20,9 +20,6 @@ class SettingsScreen extends StatelessWidget {
   final LibraryController libraryController;
 
   String _foldersSummary() {
-    if (settingsController.scanAllStorage) {
-      return 'Lendo todos os documentos do dispositivo';
-    }
     final count = settingsController.watchedFolders.length;
     if (count == 0) {
       return 'Nenhuma pasta selecionada';
@@ -429,25 +426,27 @@ class _AboutAndUpdateCardState extends State<_AboutAndUpdateCard> {
               );
             },
           ),
-          const Divider(height: 1),
-          ListTile(
-            leading: Icon(
-              Icons.system_update_outlined,
-              color: colorScheme.primary,
+          if (AppUpdateService.isSelfUpdateEnabled) ...<Widget>[
+            const Divider(height: 1),
+            ListTile(
+              leading: Icon(
+                Icons.system_update_outlined,
+                color: colorScheme.primary,
+              ),
+              title: const Text('Verificar atualizações'),
+              subtitle: const Text(
+                'Busca novas versões publicadas no GitHub Releases.',
+              ),
+              trailing: _checking
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.chevron_right_rounded),
+              onTap: _checking ? null : _checkUpdates,
             ),
-            title: const Text('Verificar atualizações'),
-            subtitle: const Text(
-              'Busca novas versões publicadas no GitHub Releases.',
-            ),
-            trailing: _checking
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.chevron_right_rounded),
-            onTap: _checking ? null : _checkUpdates,
-          ),
+          ],
         ],
       ),
     );

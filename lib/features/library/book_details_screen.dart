@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:path/path.dart' as p;
 import 'package:pdfrx/pdfrx.dart';
 
 import '../../controllers/library_controller.dart';
@@ -7,6 +6,7 @@ import '../../controllers/settings_controller.dart';
 import '../../core/database/app_database.dart';
 import '../../core/services/book_metadata_service.dart';
 import '../../core/services/collection_cover_service.dart';
+import '../../core/services/saf_storage_service.dart';
 import '../../models/book.dart';
 import '../../models/reading_annotation.dart';
 import '../reader/epub_reader_screen.dart';
@@ -353,7 +353,12 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
     if (book.format != BookFormat.pdf) return null;
     PdfDocument? doc;
     try {
-      doc = await PdfDocument.openFile(book.path);
+      final readablePath = await SafStorageService.resolveReadablePath(
+        book.path,
+        fileSize: book.fileSize,
+        modifiedAt: book.modifiedAt,
+      );
+      doc = await PdfDocument.openFile(readablePath);
       final limit = doc.pages.length < 8 ? doc.pages.length : 8;
       for (var i = 0; i < limit; i++) {
         final rawText = await doc.pages[i].loadText();
@@ -873,7 +878,7 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
       await _metadataService.deleteCustomCoverFile(book.customCoverPath);
       await widget.libraryController.clearBookMetadata(
         path: book.path,
-        defaultTitle: p.basenameWithoutExtension(book.path),
+        defaultTitle: SafStorageService.extractDefaultTitle(book.path),
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1336,7 +1341,7 @@ class _BookDetailsScreenState extends State<BookDetailsScreen> {
                           leading: const Icon(Icons.insert_drive_file_outlined),
                           title: const Text('Caminho'),
                           subtitle: Text(
-                            book.path,
+                            SafStorageService.formatDisplayPath(book.path),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                           ),

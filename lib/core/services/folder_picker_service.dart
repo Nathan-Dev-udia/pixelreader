@@ -2,14 +2,20 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 
-/// Seleciona diretórios via seletor nativo e converte URIs SAF do Android
-/// para caminhos locais quando apontam para o armazenamento do dispositivo.
+import 'saf_storage_service.dart';
+
+/// Seleciona diretórios via seletor nativo. No Android utiliza SAF persistente
+/// (`ACTION_OPEN_DOCUMENT_TREE`) retornando a URI `content://`; em outras
+/// plataformas resolve para caminhos locais.
 class FolderPickerService {
   const FolderPickerService._();
 
   static Future<String?> pickFolderPath() async {
+    if (Platform.isAndroid) {
+      return SafStorageService.pickFolder();
+    }
     final uri = await FilePicker.pickDirectory(
-      dialogTitle: 'Escolha uma pasta com seus PDFs',
+      dialogTitle: 'Escolha uma pasta com seus livros',
     );
     if (uri == null) return null;
     return resolveDirectoryUri(uri);
