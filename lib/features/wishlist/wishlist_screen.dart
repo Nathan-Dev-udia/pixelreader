@@ -1737,14 +1737,60 @@ Future<String?> _promptFolderNameDialog({
   required String title,
   String initialName = '',
   String confirmLabel = 'Salvar',
-}) async {
-  final controller = TextEditingController(text: initialName);
-  final result = await showDialog<String>(
+}) {
+  return showDialog<String>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: Text(title),
+    builder: (dialogContext) => _FolderNameDialog(
+      title: title,
+      initialName: initialName,
+      confirmLabel: confirmLabel,
+    ),
+  );
+}
+
+class _FolderNameDialog extends StatefulWidget {
+  const _FolderNameDialog({
+    required this.title,
+    required this.initialName,
+    required this.confirmLabel,
+  });
+
+  final String title;
+  final String initialName;
+  final String confirmLabel;
+
+  @override
+  State<_FolderNameDialog> createState() => _FolderNameDialogState();
+}
+
+class _FolderNameDialogState extends State<_FolderNameDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialName);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final trimmed = _controller.text.trim();
+    if (trimmed.isNotEmpty) {
+      Navigator.of(context).pop(trimmed);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
       content: TextField(
-        controller: controller,
+        controller: _controller,
         autofocus: true,
         textCapitalization: TextCapitalization.sentences,
         decoration: const InputDecoration(
@@ -1752,30 +1798,18 @@ Future<String?> _promptFolderNameDialog({
           border: OutlineInputBorder(),
           isDense: true,
         ),
-        onSubmitted: (value) {
-          final trimmed = value.trim();
-          if (trimmed.isNotEmpty) {
-            Navigator.of(dialogContext).pop(trimmed);
-          }
-        },
+        onSubmitted: (_) => _submit(),
       ),
       actions: <Widget>[
         TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(),
+          onPressed: () => Navigator.of(context).pop(),
           child: const Text('Cancelar'),
         ),
         FilledButton(
-          onPressed: () {
-            final trimmed = controller.text.trim();
-            if (trimmed.isNotEmpty) {
-              Navigator.of(dialogContext).pop(trimmed);
-            }
-          },
-          child: Text(confirmLabel),
+          onPressed: _submit,
+          child: Text(widget.confirmLabel),
         ),
       ],
-    ),
-  );
-  controller.dispose();
-  return result;
+    );
+  }
 }

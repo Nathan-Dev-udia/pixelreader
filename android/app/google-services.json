@@ -1,0 +1,55 @@
+{
+  "project_info": {
+    "project_number": "7121477610",
+    "project_id": "pixelreader-259dc",
+    "storage_bucket": "pixelreader-259dc.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:7121477610:android:e5bf9acc788b1434535c93",
+        "android_client_info": {
+          "package_name": "com.ondapixel.pixelreader"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "7121477610-iik2vrhttmsc78tcdrm19o41lq08sjis.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.ondapixel.pixelreader",
+            "certificate_hash": "aa2924beba856a14c06a71205cdaf138402437eb"
+          }
+        },
+        {
+          "client_id": "7121477610-sj9f91fmv15rfvn99smgkjvvri96c4jn.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.ondapixel.pixelreader",
+            "certificate_hash": "31f0c772ee23b385a5dd342d4316b396fe9d39da"
+          }
+        },
+        {
+          "client_id": "7121477610-cdfa9gbe7jhpueh9apb5th8ecm5ndhpr.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD-d1dEs7H9pIHFnSpx-Jz9K91AkFuPuV0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "7121477610-cdfa9gbe7jhpueh9apb5th8ecm5ndhpr.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

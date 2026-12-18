@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../controllers/library_controller.dart';
 import '../../controllers/settings_controller.dart';
 import '../../core/services/app_update_service.dart';
+import '../../core/services/firebase_sync_service.dart';
 import '../../core/services/tts_service.dart';
 import '../../models/book.dart';
 import '../folders/folders_screen.dart';
@@ -32,7 +33,7 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   final AppUpdateService _updateService = AppUpdateService();
   int _selectedIndex = 0;
   String? _lastSavedTtsBookPath;
@@ -41,6 +42,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     TtsService.instance.ensureListening();
     TtsService.instance.addListener(_onGlobalTtsChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -50,8 +52,24 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     TtsService.instance.removeListener(_onGlobalTtsChanged);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final sync = FirebaseSyncService.instance;
+      if (sync.isSignedIn && sync.hasPendingPush) {
+        unawaited(
+          sync.syncNow(
+            libraryController: widget.libraryController,
+            settingsController: widget.settingsController,
+          ),
+        );
+      }
+    }
   }
 
   void _onGlobalTtsChanged() {
@@ -86,6 +104,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _checkAppUpdatesOnStartup() async {
+    if (kDebugMode) return;
     if (!AppUpdateService.isSelfUpdateEnabled) return;
     if (kIsWeb || !Platform.isAndroid || !mounted) return;
     try {

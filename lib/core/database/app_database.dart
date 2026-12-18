@@ -1,9 +1,12 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../../models/book.dart';
+import '../../models/cloud_sync_payload.dart';
 import '../../models/reading_annotation.dart';
 import '../../models/shelf.dart';
 import '../../models/wishlist_item.dart';
@@ -11,12 +14,15 @@ import '../services/storage_scanner.dart';
 
 /// Banco de dados SQLite local para indexação da biblioteca e progresso de leitura.
 class AppDatabase {
-  AppDatabase._();
+  AppDatabase._([this._database]);
+
+  @visibleForTesting
+  factory AppDatabase.forTesting(Database db) => AppDatabase._(db);
 
   static final AppDatabase instance = AppDatabase._();
 
   static const _dbName = 'pixelreader.db';
-  static const _dbVersion = 12;
+  static const _dbVersion = 13;
   static const _booksTable = 'books';
   static const _bookHistoryTable = 'book_history';
   static const _bookmarksTable = 'book_bookmarks';
@@ -28,6 +34,14 @@ class AppDatabase {
   static const _wishlistFolderItemsTable = 'wishlist_folder_items';
 
   Database? _database;
+
+  /// Notificado após alterações de dados do usuário (progresso, metadados,
+  /// prateleiras, anotações, wishlist) para agendar sincronização em nuvem.
+  VoidCallback? onUserDataChanged;
+
+  void _notifyUserDataChanged() {
+    onUserDataChanged?.call();
+  }
 
   Future<Database> get database async {
     if (_database != null) return _database!;
@@ -63,7 +77,8 @@ class AppDatabase {
             is_read INTEGER NOT NULL DEFAULT 0,
             finished_at INTEGER,
             is_hidden INTEGER NOT NULL DEFAULT 0,
-            file_fingerprint TEXT
+            file_fingerprint TEXT,
+            updated_at INTEGER
           )
         ''');
         await db.execute('''
@@ -375,6 +390,14 @@ class AppDatabase {
             db,
             table: _bookHistoryTable,
             column: 'finished_at',
+            definition: 'INTEGER',
+          );
+        }
+        if (oldVersion < 13) {
+          await _addColumnIfMissing(
+            db,
+            table: _booksTable,
+            column: 'updated_at',
             definition: 'INTEGER',
           );
         }
@@ -748,13 +771,8 @@ class AppDatabase {
   }) async {
     final db = await database;
     final hiddenVal = isHidden ? 1 : 0;
+    final now = DateTime.now().millisecondsSinceEpoch;
     await db.transaction((txn) async {
-      await txn.update(
-        _booksTable,
-        <String, Object?>{'is_hidden': hiddenVal},
-        where: 'path = ?',
-        whereArgs: <Object?>[path],
-      );
       final rows = await txn.query(
         _booksTable,
         columns: <String>['file_fingerprint'],
@@ -763,31 +781,40 @@ class AppDatabase {
         limit: 1,
       );
       final fp = rows.isNotEmpty ? rows.first['file_fingerprint'] as String? : null;
+      await txn.update(
+        _booksTable,
+        <String, Object?>{'is_hidden': hiddenVal, 'updated_at': now},
+        where: 'path = ?',
+        whereArgs: <Object?>[path],
+      );
       if (fp != null && fp.isNotEmpty) {
         await txn.update(
           _bookHistoryTable,
-          <String, Object?>{'is_hidden': hiddenVal},
+          <String, Object?>{'is_hidden': hiddenVal, 'updated_at': now},
           where: 'fingerprint = ?',
           whereArgs: <Object?>[fp],
         );
       }
     });
+    _notifyUserDataChanged();
   }
 
   Future<void> restoreAllHiddenBooks() async {
     final db = await database;
+    final now = DateTime.now().millisecondsSinceEpoch;
     await db.transaction((txn) async {
       await txn.update(
         _booksTable,
-        <String, Object?>{'is_hidden': 0},
+        <String, Object?>{'is_hidden': 0, 'updated_at': now},
         where: 'is_hidden = 1',
       );
       await txn.update(
         _bookHistoryTable,
-        <String, Object?>{'is_hidden': 0},
+        <String, Object?>{'is_hidden': 0, 'updated_at': now},
         where: 'is_hidden = 1',
       );
     });
+    _notifyUserDataChanged();
   }
 
   Future<void> deleteBookAndForgetHistory(String path) async {
@@ -840,6 +867,7 @@ class AppDatabase {
         );
       }
     });
+    _notifyUserDataChanged();
   }
 
   Future<void> clearLibraryKeepHistory() async {
@@ -879,6 +907,7 @@ class AppDatabase {
       await txn.delete(_bookmarksTable);
       await txn.delete(_quotesTable);
     });
+    _notifyUserDataChanged();
   }
 
   Future<List<BookBookmark>> getBookmarksForBook(
@@ -900,6 +929,7 @@ class AppDatabase {
     final db = await database;
     final map = bookmark.toMap()..remove('id');
     final id = await db.insert(_bookmarksTable, map);
+    _notifyUserDataChanged();
     return bookmark.copyWith(id: id);
   }
 
@@ -910,6 +940,7 @@ class AppDatabase {
       where: 'id = ?',
       whereArgs: <Object?>[id],
     );
+    _notifyUserDataChanged();
   }
 
   Future<List<BookQuote>> getAllQuotes() async {
@@ -940,6 +971,7 @@ class AppDatabase {
     final db = await database;
     final map = quote.toMap()..remove('id');
     final id = await db.insert(_quotesTable, map);
+    _notifyUserDataChanged();
     return quote.copyWith(id: id);
   }
 
@@ -959,6 +991,7 @@ class AppDatabase {
       where: 'id = ?',
       whereArgs: <Object?>[id],
     );
+    _notifyUserDataChanged();
   }
 
   Future<void> deleteQuote(int id) async {
@@ -968,6 +1001,7 @@ class AppDatabase {
       where: 'id = ?',
       whereArgs: <Object?>[id],
     );
+    _notifyUserDataChanged();
   }
 
   Future<void> updateReadingProgress({
@@ -987,12 +1021,14 @@ class AppDatabase {
         'page_count': pageCount,
         'chapter_progress': chapterProgress,
         'last_read_at': lastReadAt,
+        'updated_at': lastReadAt,
         if (isRead != null) 'is_read': isRead ? 1 : 0,
         'finished_at': ?finishedAt,
       },
       where: 'path = ?',
       whereArgs: <Object?>[path],
     );
+    _notifyUserDataChanged();
   }
 
   Future<void> setBookReadStatus({
@@ -1006,10 +1042,12 @@ class AppDatabase {
       <String, Object?>{
         'is_read': isRead ? 1 : 0,
         'finished_at': isRead ? finishedAt : null,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
       },
       where: 'path = ?',
       whereArgs: <Object?>[path],
     );
+    _notifyUserDataChanged();
   }
 
   Future<void> updateCoverPath({
@@ -1063,10 +1101,12 @@ class AppDatabase {
         'published_year': publishedYear,
         'rating': rating,
         'ratings_count': ratingsCount,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
       },
       where: 'path = ?',
       whereArgs: <Object?>[path],
     );
+    _notifyUserDataChanged();
   }
 
   Future<void> clearBookMetadata({
@@ -1087,10 +1127,12 @@ class AppDatabase {
         'rating': null,
         'ratings_count': null,
         'custom_cover_path': null,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
       },
       where: 'path = ?',
       whereArgs: <Object?>[path],
     );
+    _notifyUserDataChanged();
   }
 
   Future<List<Shelf>> getAllShelves() async {
@@ -1132,6 +1174,7 @@ class AppDatabase {
         'created_at': now,
       },
     );
+    _notifyUserDataChanged();
     return Shelf(id: id, name: trimmed, createdAt: now);
   }
 
@@ -1146,6 +1189,7 @@ class AppDatabase {
       where: 'id = ?',
       whereArgs: <Object?>[shelfId],
     );
+    _notifyUserDataChanged();
   }
 
   Future<void> updateShelfCoverPath({
@@ -1175,6 +1219,7 @@ class AppDatabase {
         whereArgs: <Object?>[shelfId],
       );
     });
+    _notifyUserDataChanged();
   }
 
   Future<void> setBookInShelf({
@@ -1207,6 +1252,7 @@ class AppDatabase {
         whereArgs: <Object?>[shelfId, bookPath],
       );
     }
+    _notifyUserDataChanged();
   }
 
   Future<void> reorderShelfBooks({
@@ -1224,6 +1270,7 @@ class AppDatabase {
         );
       }
     });
+    _notifyUserDataChanged();
   }
 
   Future<List<WishlistItem>> getAllWishlistItems() async {
@@ -1238,6 +1285,7 @@ class AppDatabase {
   Future<WishlistItem> insertWishlistItem(WishlistItem item) async {
     final db = await database;
     final id = await db.insert(_wishlistTable, item.toMap());
+    _notifyUserDataChanged();
     return item.copyWith(id: id);
   }
 
@@ -1255,6 +1303,7 @@ class AppDatabase {
         whereArgs: <Object?>[id],
       );
     });
+    _notifyUserDataChanged();
   }
 
   Future<void> toggleWishlistFavorite({
@@ -1268,6 +1317,7 @@ class AppDatabase {
       where: 'id = ?',
       whereArgs: <Object?>[id],
     );
+    _notifyUserDataChanged();
   }
 
   Future<void> updateWishlistLocalCoverPath({
@@ -1316,6 +1366,7 @@ class AppDatabase {
         'created_at': now,
       },
     );
+    _notifyUserDataChanged();
     return WishlistFolder(id: id, name: trimmed, createdAt: now);
   }
 
@@ -1330,6 +1381,7 @@ class AppDatabase {
       where: 'id = ?',
       whereArgs: <Object?>[folderId],
     );
+    _notifyUserDataChanged();
   }
 
   Future<void> updateWishlistFolderCoverPath({
@@ -1359,6 +1411,7 @@ class AppDatabase {
         whereArgs: <Object?>[folderId],
       );
     });
+    _notifyUserDataChanged();
   }
 
   Future<void> setWishlistItemInFolder({
@@ -1384,6 +1437,7 @@ class AppDatabase {
         whereArgs: <Object?>[folderId, itemId],
       );
     }
+    _notifyUserDataChanged();
   }
 
   Future<void> toggleFavorite({
@@ -1393,15 +1447,944 @@ class AppDatabase {
     final db = await database;
     await db.update(
       _booksTable,
-      <String, Object?>{'is_favorite': isFavorite ? 1 : 0},
+      <String, Object?>{
+        'is_favorite': isFavorite ? 1 : 0,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
       where: 'path = ?',
       whereArgs: <Object?>[path],
     );
+    _notifyUserDataChanged();
   }
 
   Future<void> clearAllCovers() async {
     final db = await database;
     await db.update(_booksTable, <String, Object?>{'cover_path': null});
+  }
+
+  /// Exporta todo o estado sincronizável (livros por fingerprint, prateleiras,
+  /// marcadores, citações e lista de desejos) sem caminhos locais de arquivo.
+  Future<CloudSyncData> exportCloudSyncData({
+    CloudSettingsPayload? settings,
+  }) async {
+    final db = await database;
+    final now = DateTime.now().millisecondsSinceEpoch;
+
+    final bookRows = await db.query(_booksTable);
+    final historyRows = await db.query(_bookHistoryTable);
+    final shelfRows = await db.query(
+      _shelvesTable,
+      orderBy: 'name COLLATE NOCASE ASC',
+    );
+    final shelfBookRows = await db.query(
+      _shelfBooksTable,
+      orderBy: 'position ASC, added_at ASC',
+    );
+    final bookmarkRows = await db.query(
+      _bookmarksTable,
+      orderBy: 'created_at ASC',
+    );
+    final quoteRows = await db.query(
+      _quotesTable,
+      orderBy: 'created_at ASC',
+    );
+    final wishlistRows = await db.query(
+      _wishlistTable,
+      orderBy: 'added_at ASC',
+    );
+    final wishlistFolderRows = await db.query(
+      _wishlistFoldersTable,
+      orderBy: 'name COLLATE NOCASE ASC',
+    );
+    final wishlistFolderItemRows = await db.query(_wishlistFolderItemsTable);
+
+    final shelfNameById = <int, String>{};
+    for (final row in shelfRows) {
+      final id = (row['id'] as num?)?.toInt();
+      final name = (row['name'] as String?)?.trim();
+      if (id != null && name != null && name.isNotEmpty) {
+        shelfNameById[id] = name;
+      }
+    }
+
+    final fpByBookPath = <String, String>{};
+    for (final row in bookRows) {
+      final path = row['path'] as String?;
+      final fp = (row['file_fingerprint'] as String?)?.trim();
+      if (path != null && fp != null && fp.isNotEmpty) {
+        fpByBookPath[path] = fp;
+      }
+    }
+
+    final shelfNamesByBookPath = <String, List<String>>{};
+    final shelfFingerprintsByShelfId = <int, List<String>>{};
+    for (final row in shelfBookRows) {
+      final shelfId = (row['shelf_id'] as num?)?.toInt();
+      final bookPath = row['book_path'] as String?;
+      if (shelfId == null || bookPath == null) continue;
+      final shelfName = shelfNameById[shelfId];
+      if (shelfName != null) {
+        final list = shelfNamesByBookPath.putIfAbsent(
+          bookPath,
+          () => <String>[],
+        );
+        if (!list.contains(shelfName)) list.add(shelfName);
+      }
+      final fp = fpByBookPath[bookPath];
+      if (fp != null && fp.isNotEmpty) {
+        final fpList = shelfFingerprintsByShelfId.putIfAbsent(
+          shelfId,
+          () => <String>[],
+        );
+        if (!fpList.contains(fp)) fpList.add(fp);
+      }
+    }
+
+    final booksMap = <String, CloudBookEntry>{};
+
+    for (final row in historyRows) {
+      final fp = (row['fingerprint'] as String?)?.trim();
+      if (fp == null || fp.isEmpty) continue;
+      final shelfNames = <String>[];
+      final rawShelfJson = row['shelf_ids_json'] as String?;
+      if (rawShelfJson != null && rawShelfJson.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(rawShelfJson);
+          if (decoded is List) {
+            for (final idVal in decoded) {
+              if (idVal is num) {
+                final name = shelfNameById[idVal.toInt()];
+                if (name != null && !shelfNames.contains(name)) {
+                  shelfNames.add(name);
+                }
+              }
+            }
+          }
+        } catch (_) {}
+      }
+      booksMap[fp] = CloudBookEntry(
+        fingerprint: fp,
+        title: (row['title'] as String? ?? '').trim(),
+        pageCount: (row['page_count'] as num?)?.toInt() ?? 0,
+        currentPage: (row['current_page'] as num?)?.toInt() ?? 1,
+        chapterProgress: (row['chapter_progress'] as num?)?.toDouble() ?? 0.0,
+        lastReadAt: (row['last_read_at'] as num?)?.toInt(),
+        author: row['author'] as String?,
+        synopsis: row['synopsis'] as String?,
+        genre: row['genre'] as String?,
+        series: row['series'] as String?,
+        seriesIndex: (row['series_index'] as num?)?.toDouble(),
+        publishedYear: (row['published_year'] as num?)?.toInt(),
+        rating: (row['rating'] as num?)?.toDouble(),
+        ratingsCount: (row['ratings_count'] as num?)?.toInt(),
+        isFavorite: ((row['is_favorite'] as num?)?.toInt() ?? 0) == 1,
+        isRead: ((row['is_read'] as num?)?.toInt() ?? 0) == 1,
+        finishedAt: (row['finished_at'] as num?)?.toInt(),
+        isHidden: ((row['is_hidden'] as num?)?.toInt() ?? 0) == 1,
+        shelfNames: shelfNames,
+        updatedAt: (row['updated_at'] as num?)?.toInt() ?? 0,
+      );
+    }
+
+    for (final row in bookRows) {
+      final fp = (row['file_fingerprint'] as String?)?.trim();
+      if (fp == null || fp.isEmpty) continue;
+      final path = row['path'] as String? ?? '';
+      final shelfNames = List<String>.from(
+        shelfNamesByBookPath[path] ?? const <String>[],
+      );
+      final prev = booksMap[fp];
+      final rowUpdatedAt = (row['updated_at'] as num?)?.toInt() ?? 0;
+      final lastReadAt = (row['last_read_at'] as num?)?.toInt();
+      final finishedAt = (row['finished_at'] as num?)?.toInt();
+      final isFavorite = ((row['is_favorite'] as num?)?.toInt() ?? 0) == 1;
+      final isRead = ((row['is_read'] as num?)?.toInt() ?? 0) == 1;
+      final isHidden = ((row['is_hidden'] as num?)?.toInt() ?? 0) == 1;
+      final currentPage = (row['current_page'] as num?)?.toInt() ?? 1;
+
+      var effectiveUpdatedAt = math.max(
+        rowUpdatedAt,
+        math.max(
+          lastReadAt ?? 0,
+          math.max(finishedAt ?? 0, prev?.updatedAt ?? 0),
+        ),
+      );
+      final hasUserData = lastReadAt != null ||
+          currentPage > 1 ||
+          isFavorite ||
+          isRead ||
+          isHidden ||
+          shelfNames.isNotEmpty ||
+          (row['author'] as String?)?.isNotEmpty == true ||
+          (row['synopsis'] as String?)?.isNotEmpty == true ||
+          (row['genre'] as String?)?.isNotEmpty == true ||
+          (row['series'] as String?)?.isNotEmpty == true ||
+          row['published_year'] != null ||
+          row['rating'] != null;
+      if (effectiveUpdatedAt == 0 && hasUserData) {
+        effectiveUpdatedAt = (row['modified_at'] as num?)?.toInt() ?? 1;
+      }
+
+      booksMap[fp] = CloudBookEntry(
+        fingerprint: fp,
+        title: (row['title'] as String? ?? '').trim(),
+        pageCount: (row['page_count'] as num?)?.toInt() ?? 0,
+        currentPage: currentPage,
+        chapterProgress: (row['chapter_progress'] as num?)?.toDouble() ?? 0.0,
+        lastReadAt: lastReadAt,
+        author: row['author'] as String?,
+        synopsis: row['synopsis'] as String?,
+        genre: row['genre'] as String?,
+        series: row['series'] as String?,
+        seriesIndex: (row['series_index'] as num?)?.toDouble(),
+        publishedYear: (row['published_year'] as num?)?.toInt(),
+        rating: (row['rating'] as num?)?.toDouble(),
+        ratingsCount: (row['ratings_count'] as num?)?.toInt(),
+        isFavorite: isFavorite,
+        isRead: isRead || (prev?.isRead ?? false),
+        finishedAt: finishedAt ?? prev?.finishedAt,
+        isHidden: isHidden,
+        shelfNames: shelfNames,
+        updatedAt: effectiveUpdatedAt,
+      );
+    }
+
+    final shelves = <CloudShelfEntry>[];
+    for (final row in shelfRows) {
+      final id = (row['id'] as num?)?.toInt();
+      final name = (row['name'] as String?)?.trim();
+      if (id == null || name == null || name.isEmpty) continue;
+      final fps = List<String>.from(
+        shelfFingerprintsByShelfId[id] ?? const <String>[],
+      );
+      for (final book in booksMap.values) {
+        if (book.shelfNames.any((n) => n.toLowerCase() == name.toLowerCase()) &&
+            !fps.contains(book.fingerprint)) {
+          fps.add(book.fingerprint);
+        }
+      }
+      shelves.add(
+        CloudShelfEntry(
+          name: name,
+          createdAt: (row['created_at'] as num?)?.toInt() ?? 0,
+          bookFingerprints: fps,
+        ),
+      );
+    }
+
+    final bookmarks = <CloudBookmarkEntry>[];
+    final seenBookmarks = <String>{};
+    for (final row in bookmarkRows) {
+      final rawFp = (row['book_fingerprint'] as String?)?.trim();
+      final bookPath = row['book_path'] as String? ?? '';
+      final fp = (rawFp != null && rawFp.isNotEmpty)
+          ? rawFp
+          : (fpByBookPath[bookPath] ?? '');
+      if (fp.isEmpty) continue;
+      final entry = CloudBookmarkEntry(
+        bookFingerprint: fp,
+        pageNumber: (row['page_number'] as num?)?.toInt() ?? 1,
+        chapterProgress: (row['chapter_progress'] as num?)?.toDouble() ?? 0.0,
+        label: (row['label'] as String? ?? '').trim(),
+        createdAt: (row['created_at'] as num?)?.toInt() ?? 0,
+      );
+      if (seenBookmarks.add(entry.dedupeKey)) {
+        bookmarks.add(entry);
+      }
+    }
+
+    final quotes = <CloudQuoteEntry>[];
+    final seenQuotes = <String>{};
+    for (final row in quoteRows) {
+      final rawFp = (row['book_fingerprint'] as String?)?.trim();
+      final bookPath = row['book_path'] as String? ?? '';
+      final fp = (rawFp != null && rawFp.isNotEmpty)
+          ? rawFp
+          : (fpByBookPath[bookPath] ?? '');
+      final quoteText = (row['quote_text'] as String? ?? '').trim();
+      if (fp.isEmpty || quoteText.isEmpty) continue;
+      final rawNote = (row['note'] as String?)?.trim();
+      final entry = CloudQuoteEntry(
+        bookFingerprint: fp,
+        pageNumber: (row['page_number'] as num?)?.toInt() ?? 1,
+        chapterProgress: (row['chapter_progress'] as num?)?.toDouble() ?? 0.0,
+        quoteText: quoteText,
+        note: (rawNote == null || rawNote.isEmpty) ? null : rawNote,
+        color: (row['color'] as String? ?? 'yellow').trim(),
+        createdAt: (row['created_at'] as num?)?.toInt() ?? 0,
+      );
+      if (seenQuotes.add(entry.dedupeKey)) {
+        quotes.add(entry);
+      }
+    }
+
+    final wishlistFolderNameById = <int, String>{};
+    final wishlistFolders = <CloudWishlistFolderEntry>[];
+    for (final row in wishlistFolderRows) {
+      final id = (row['id'] as num?)?.toInt();
+      final name = (row['name'] as String?)?.trim();
+      if (id == null || name == null || name.isEmpty) continue;
+      wishlistFolderNameById[id] = name;
+      wishlistFolders.add(
+        CloudWishlistFolderEntry(
+          name: name,
+          createdAt: (row['created_at'] as num?)?.toInt() ?? 0,
+        ),
+      );
+    }
+
+    final folderNamesByWishlistItemId = <int, List<String>>{};
+    for (final row in wishlistFolderItemRows) {
+      final folderId = (row['folder_id'] as num?)?.toInt();
+      final itemId = (row['item_id'] as num?)?.toInt();
+      if (folderId == null || itemId == null) continue;
+      final folderName = wishlistFolderNameById[folderId];
+      if (folderName == null) continue;
+      final list = folderNamesByWishlistItemId.putIfAbsent(
+        itemId,
+        () => <String>[],
+      );
+      if (!list.contains(folderName)) list.add(folderName);
+    }
+
+    final wishlistItems = <CloudWishlistItemEntry>[];
+    for (final row in wishlistRows) {
+      final id = (row['id'] as num?)?.toInt();
+      final title = (row['title'] as String? ?? '').trim();
+      if (title.isEmpty) continue;
+      wishlistItems.add(
+        CloudWishlistItemEntry(
+          title: title,
+          author: row['author'] as String?,
+          synopsis: row['synopsis'] as String?,
+          genre: row['genre'] as String?,
+          series: row['series'] as String?,
+          seriesIndex: (row['series_index'] as num?)?.toDouble(),
+          publishedYear: (row['published_year'] as num?)?.toInt(),
+          rating: (row['rating'] as num?)?.toDouble(),
+          ratingsCount: (row['ratings_count'] as num?)?.toInt(),
+          coverUrl: row['cover_url'] as String?,
+          source: (row['source'] as String? ?? 'Catálogo online').trim(),
+          isFavorite: ((row['is_favorite'] as num?)?.toInt() ?? 0) == 1,
+          addedAt: (row['added_at'] as num?)?.toInt() ?? 0,
+          folderNames: id == null
+              ? const <String>[]
+              : List<String>.from(
+                  folderNamesByWishlistItemId[id] ?? const <String>[],
+                ),
+        ),
+      );
+    }
+
+    return CloudSyncData(
+      updatedAt: now,
+      books: booksMap,
+      shelves: shelves,
+      bookmarks: bookmarks,
+      quotes: quotes,
+      wishlistItems: wishlistItems,
+      wishlistFolders: wishlistFolders,
+      settings: settings,
+    );
+  }
+
+  /// Mescla um snapshot remoto no banco local sem perder caminhos locais nem
+  /// regredir registros de leitura concluída (`is_read` / `finished_at`).
+  /// Retorna `true` se houve alteração no banco local.
+  Future<bool> mergeCloudSyncData(CloudSyncData remote) async {
+    if (remote.isEmpty) return false;
+    final db = await database;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var changed = false;
+
+    await db.transaction((txn) async {
+      // 1. Garantir todas as prateleiras referenciadas pelo remoto.
+      final shelfRows = await txn.query(_shelvesTable);
+      final shelfIdByLowerName = <String, int>{};
+      for (final row in shelfRows) {
+        final id = (row['id'] as num?)?.toInt();
+        final name = (row['name'] as String?)?.trim();
+        if (id != null && name != null && name.isNotEmpty) {
+          shelfIdByLowerName[name.toLowerCase()] = id;
+        }
+      }
+
+      Future<int?> ensureShelf(String rawName, {int? createdAt}) async {
+        final trimmed = rawName.trim();
+        if (trimmed.isEmpty) return null;
+        final lower = trimmed.toLowerCase();
+        final existingId = shelfIdByLowerName[lower];
+        if (existingId != null) return existingId;
+        final id = await txn.insert(
+          _shelvesTable,
+          <String, Object?>{
+            'name': trimmed,
+            'created_at': (createdAt != null && createdAt > 0) ? createdAt : now,
+          },
+        );
+        shelfIdByLowerName[lower] = id;
+        changed = true;
+        return id;
+      }
+
+      for (final remoteShelf in remote.shelves) {
+        await ensureShelf(remoteShelf.name, createdAt: remoteShelf.createdAt);
+      }
+      for (final remoteBook in remote.books.values) {
+        for (final shelfName in remoteBook.shelfNames) {
+          await ensureShelf(shelfName);
+        }
+      }
+
+      // 2. Carregar estado local de livros, histórico e vínculos de prateleiras.
+      final bookRows = await txn.query(_booksTable);
+      final historyRows = await txn.query(_bookHistoryTable);
+      final shelfBookRows = await txn.query(_shelfBooksTable);
+
+      final booksByFp = <String, List<Map<String, Object?>>>{};
+      final fpByPath = <String, String>{};
+      for (final row in bookRows) {
+        final path = row['path'] as String?;
+        final fp = (row['file_fingerprint'] as String?)?.trim();
+        if (path != null && fp != null && fp.isNotEmpty) {
+          fpByPath[path] = fp;
+          booksByFp.putIfAbsent(fp, () => <Map<String, Object?>>[]).add(row);
+        }
+      }
+
+      final historyByFp = <String, Map<String, Object?>>{};
+      for (final row in historyRows) {
+        final fp = (row['fingerprint'] as String?)?.trim();
+        if (fp != null && fp.isNotEmpty) {
+          historyByFp[fp] = row;
+        }
+      }
+
+      final shelfIdsByBookPath = <String, Set<int>>{};
+      final maxPosByShelfId = <int, int>{};
+      for (final row in shelfBookRows) {
+        final shelfId = (row['shelf_id'] as num?)?.toInt();
+        final bookPath = row['book_path'] as String?;
+        final pos = (row['position'] as num?)?.toInt() ?? 0;
+        if (shelfId == null || bookPath == null) continue;
+        shelfIdsByBookPath.putIfAbsent(bookPath, () => <int>{}).add(shelfId);
+        final prevMax = maxPosByShelfId[shelfId] ?? -1;
+        if (pos > prevMax) maxPosByShelfId[shelfId] = pos;
+      }
+
+      Future<void> addBookPathToShelf(int shelfId, String bookPath) async {
+        final existing = shelfIdsByBookPath.putIfAbsent(
+          bookPath,
+          () => <int>{},
+        );
+        if (existing.contains(shelfId)) return;
+        final nextPos = (maxPosByShelfId[shelfId] ?? -1) + 1;
+        maxPosByShelfId[shelfId] = nextPos;
+        await txn.insert(
+          _shelfBooksTable,
+          <String, Object?>{
+            'shelf_id': shelfId,
+            'book_path': bookPath,
+            'added_at': now,
+            'position': nextPos,
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+        existing.add(shelfId);
+        changed = true;
+      }
+
+      // 3. Mesclar livros por fingerprint.
+      for (final remoteBook in remote.books.values) {
+        final fp = remoteBook.fingerprint.trim();
+        if (fp.isEmpty) continue;
+
+        final localHistory = historyByFp[fp];
+        final localBooks =
+            booksByFp[fp] ?? const <Map<String, Object?>>[];
+        final remoteShelfIds = <int>{
+          for (final name in remoteBook.shelfNames)
+            if (shelfIdByLowerName.containsKey(name.trim().toLowerCase()))
+              shelfIdByLowerName[name.trim().toLowerCase()]!,
+        };
+
+        if (localHistory == null && localBooks.isEmpty) {
+          await txn.insert(
+            _bookHistoryTable,
+            <String, Object?>{
+              'fingerprint': fp,
+              'title': remoteBook.title,
+              'page_count': remoteBook.pageCount,
+              'current_page': remoteBook.currentPage,
+              'chapter_progress': remoteBook.chapterProgress,
+              'last_read_at': remoteBook.lastReadAt,
+              'custom_cover_path': null,
+              'author': remoteBook.author,
+              'synopsis': remoteBook.synopsis,
+              'genre': remoteBook.genre,
+              'series': remoteBook.series,
+              'series_index': remoteBook.seriesIndex,
+              'published_year': remoteBook.publishedYear,
+              'rating': remoteBook.rating,
+              'ratings_count': remoteBook.ratingsCount,
+              'is_favorite': remoteBook.isFavorite ? 1 : 0,
+              'is_read': remoteBook.isRead ? 1 : 0,
+              'finished_at': remoteBook.finishedAt,
+              'is_hidden': remoteBook.isHidden ? 1 : 0,
+              'shelf_ids_json': jsonEncode(remoteShelfIds.toList()),
+              'updated_at': remoteBook.updatedAt > 0 ? remoteBook.updatedAt : now,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          changed = true;
+          continue;
+        }
+
+        final primaryLocal = localBooks.isNotEmpty ? localBooks.first : localHistory!;
+        var localUpdatedAt = (localHistory?['updated_at'] as num?)?.toInt() ?? 0;
+        for (final row in localBooks) {
+          final ts = math.max(
+            (row['updated_at'] as num?)?.toInt() ?? 0,
+            math.max(
+              (row['last_read_at'] as num?)?.toInt() ?? 0,
+              (row['finished_at'] as num?)?.toInt() ?? 0,
+            ),
+          );
+          if (ts > localUpdatedAt) localUpdatedAt = ts;
+        }
+
+        final remoteWins = remoteBook.updatedAt > localUpdatedAt;
+
+        final localIsRead =
+            ((localHistory?['is_read'] as num?)?.toInt() ?? 0) == 1 ||
+            localBooks.any((r) => ((r['is_read'] as num?)?.toInt() ?? 0) == 1);
+        final localFinishedAt = localBooks
+                .map((r) => (r['finished_at'] as num?)?.toInt())
+                .whereType<int>()
+                .firstOrNull ??
+            (localHistory?['finished_at'] as num?)?.toInt();
+
+        final mergedIsRead = localIsRead || remoteBook.isRead;
+        final mergedFinishedAt = mergedIsRead
+            ? (remoteWins
+                  ? (remoteBook.finishedAt ?? localFinishedAt)
+                  : (localFinishedAt ?? remoteBook.finishedAt))
+            : null;
+
+        final localLastReadAt =
+            (primaryLocal['last_read_at'] as num?)?.toInt();
+        final localCurrentPage =
+            (primaryLocal['current_page'] as num?)?.toInt() ?? 1;
+        final localPageCount =
+            (primaryLocal['page_count'] as num?)?.toInt() ?? 0;
+        final localChapterProgress =
+            (primaryLocal['chapter_progress'] as num?)?.toDouble() ?? 0.0;
+
+        final localUntouchedProgress =
+            localLastReadAt == null && localCurrentPage <= 1;
+        final remoteHasProgress =
+            remoteBook.lastReadAt != null || remoteBook.currentPage > 1;
+        final takeRemoteProgress =
+            remoteWins || (localUntouchedProgress && remoteHasProgress);
+
+        final mergedPageCount = takeRemoteProgress && remoteBook.pageCount > 0
+            ? remoteBook.pageCount
+            : (localPageCount > 0 ? localPageCount : remoteBook.pageCount);
+        final mergedCurrentPage = takeRemoteProgress
+            ? remoteBook.currentPage
+            : localCurrentPage;
+        final mergedChapterProgress = takeRemoteProgress
+            ? remoteBook.chapterProgress
+            : localChapterProgress;
+        final mergedLastReadAt = takeRemoteProgress
+            ? (remoteBook.lastReadAt ?? localLastReadAt)
+            : (localLastReadAt ?? remoteBook.lastReadAt);
+
+        String pickTitle() {
+          final localTitle = (primaryLocal['title'] as String? ?? '').trim();
+          if (remoteWins && remoteBook.title.isNotEmpty) {
+            return remoteBook.title;
+          }
+          return localTitle.isNotEmpty ? localTitle : remoteBook.title;
+        }
+
+        String? pickString(String? localVal, String? remoteVal) {
+          final l = localVal?.trim();
+          final r = remoteVal?.trim();
+          if (remoteWins) {
+            return (r != null && r.isNotEmpty)
+                ? r
+                : ((l != null && l.isNotEmpty) ? l : null);
+          }
+          return (l != null && l.isNotEmpty)
+              ? l
+              : ((r != null && r.isNotEmpty) ? r : null);
+        }
+
+        final mergedTitle = pickTitle();
+        final mergedAuthor =
+            pickString(primaryLocal['author'] as String?, remoteBook.author);
+        final mergedSynopsis = pickString(
+          primaryLocal['synopsis'] as String?,
+          remoteBook.synopsis,
+        );
+        final mergedGenre =
+            pickString(primaryLocal['genre'] as String?, remoteBook.genre);
+        final mergedSeries =
+            pickString(primaryLocal['series'] as String?, remoteBook.series);
+        final localSeriesIndex =
+            (primaryLocal['series_index'] as num?)?.toDouble();
+        final mergedSeriesIndex = remoteWins
+            ? (remoteBook.seriesIndex ?? localSeriesIndex)
+            : (localSeriesIndex ?? remoteBook.seriesIndex);
+        final localPublishedYear =
+            (primaryLocal['published_year'] as num?)?.toInt();
+        final mergedPublishedYear = remoteWins
+            ? (remoteBook.publishedYear ?? localPublishedYear)
+            : (localPublishedYear ?? remoteBook.publishedYear);
+        final localRating = (primaryLocal['rating'] as num?)?.toDouble();
+        final mergedRating = remoteWins
+            ? (remoteBook.rating ?? localRating)
+            : (localRating ?? remoteBook.rating);
+        final localRatingsCount =
+            (primaryLocal['ratings_count'] as num?)?.toInt();
+        final mergedRatingsCount = remoteWins
+            ? (remoteBook.ratingsCount ?? localRatingsCount)
+            : (localRatingsCount ?? remoteBook.ratingsCount);
+
+        final localFavorite =
+            ((primaryLocal['is_favorite'] as num?)?.toInt() ?? 0) == 1;
+        final mergedFavorite =
+            remoteWins ? remoteBook.isFavorite : localFavorite;
+        final localHidden =
+            ((primaryLocal['is_hidden'] as num?)?.toInt() ?? 0) == 1;
+        final mergedHidden = remoteWins ? remoteBook.isHidden : localHidden;
+        final mergedUpdatedAt = math.max(localUpdatedAt, remoteBook.updatedAt);
+
+        final localHistoryShelfIds = <int>{};
+        final rawShelfJson = localHistory?['shelf_ids_json'] as String?;
+        if (rawShelfJson != null && rawShelfJson.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(rawShelfJson);
+            if (decoded is List) {
+              for (final idVal in decoded) {
+                if (idVal is num) localHistoryShelfIds.add(idVal.toInt());
+              }
+            }
+          } catch (_) {}
+        }
+        final mergedShelfIds = <int>{...localHistoryShelfIds, ...remoteShelfIds};
+        for (final bookRow in localBooks) {
+          final path = bookRow['path'] as String?;
+          if (path != null) {
+            mergedShelfIds.addAll(shelfIdsByBookPath[path] ?? const <int>{});
+          }
+        }
+
+        for (final bookRow in localBooks) {
+          final path = bookRow['path'] as String?;
+          if (path == null) continue;
+
+          final needsBookUpdate =
+              (bookRow['title'] as String? ?? '') != mergedTitle ||
+              ((bookRow['page_count'] as num?)?.toInt() ?? 0) != mergedPageCount ||
+              ((bookRow['current_page'] as num?)?.toInt() ?? 1) !=
+                  mergedCurrentPage ||
+              ((bookRow['chapter_progress'] as num?)?.toDouble() ?? 0.0) !=
+                  mergedChapterProgress ||
+              (bookRow['last_read_at'] as num?)?.toInt() != mergedLastReadAt ||
+              (bookRow['author'] as String?) != mergedAuthor ||
+              (bookRow['synopsis'] as String?) != mergedSynopsis ||
+              (bookRow['genre'] as String?) != mergedGenre ||
+              (bookRow['series'] as String?) != mergedSeries ||
+              (bookRow['series_index'] as num?)?.toDouble() !=
+                  mergedSeriesIndex ||
+              (bookRow['published_year'] as num?)?.toInt() !=
+                  mergedPublishedYear ||
+              (bookRow['rating'] as num?)?.toDouble() != mergedRating ||
+              (bookRow['ratings_count'] as num?)?.toInt() !=
+                  mergedRatingsCount ||
+              (((bookRow['is_favorite'] as num?)?.toInt() ?? 0) == 1) !=
+                  mergedFavorite ||
+              (((bookRow['is_read'] as num?)?.toInt() ?? 0) == 1) !=
+                  mergedIsRead ||
+              (bookRow['finished_at'] as num?)?.toInt() != mergedFinishedAt ||
+              (((bookRow['is_hidden'] as num?)?.toInt() ?? 0) == 1) !=
+                  mergedHidden;
+
+          if (needsBookUpdate) {
+            await txn.update(
+              _booksTable,
+              <String, Object?>{
+                'title': mergedTitle,
+                'page_count': mergedPageCount,
+                'current_page': mergedCurrentPage,
+                'chapter_progress': mergedChapterProgress,
+                'last_read_at': mergedLastReadAt,
+                'author': mergedAuthor,
+                'synopsis': mergedSynopsis,
+                'genre': mergedGenre,
+                'series': mergedSeries,
+                'series_index': mergedSeriesIndex,
+                'published_year': mergedPublishedYear,
+                'rating': mergedRating,
+                'ratings_count': mergedRatingsCount,
+                'is_favorite': mergedFavorite ? 1 : 0,
+                'is_read': mergedIsRead ? 1 : 0,
+                'finished_at': mergedFinishedAt,
+                'is_hidden': mergedHidden ? 1 : 0,
+                'updated_at': mergedUpdatedAt > 0 ? mergedUpdatedAt : now,
+              },
+              where: 'path = ?',
+              whereArgs: <Object?>[path],
+            );
+            changed = true;
+          }
+
+          for (final shelfId in mergedShelfIds) {
+            await addBookPathToShelf(shelfId, path);
+          }
+        }
+
+        if (localHistory != null || localBooks.isEmpty) {
+          final nextShelfJson = jsonEncode(mergedShelfIds.toList());
+          final needsHistoryUpdate =
+              localHistory == null ||
+              (localHistory['title'] as String? ?? '') != mergedTitle ||
+              ((localHistory['current_page'] as num?)?.toInt() ?? 1) !=
+                  mergedCurrentPage ||
+              (((localHistory['is_read'] as num?)?.toInt() ?? 0) == 1) !=
+                  mergedIsRead ||
+              (localHistory['finished_at'] as num?)?.toInt() !=
+                  mergedFinishedAt ||
+              (((localHistory['is_favorite'] as num?)?.toInt() ?? 0) == 1) !=
+                  mergedFavorite ||
+              (localHistory['shelf_ids_json'] as String?) != nextShelfJson;
+
+          if (needsHistoryUpdate) {
+            await txn.insert(
+              _bookHistoryTable,
+              <String, Object?>{
+                'fingerprint': fp,
+                'title': mergedTitle,
+                'page_count': mergedPageCount,
+                'current_page': mergedCurrentPage,
+                'chapter_progress': mergedChapterProgress,
+                'last_read_at': mergedLastReadAt,
+                'custom_cover_path':
+                    localHistory?['custom_cover_path'] as String?,
+                'author': mergedAuthor,
+                'synopsis': mergedSynopsis,
+                'genre': mergedGenre,
+                'series': mergedSeries,
+                'series_index': mergedSeriesIndex,
+                'published_year': mergedPublishedYear,
+                'rating': mergedRating,
+                'ratings_count': mergedRatingsCount,
+                'is_favorite': mergedFavorite ? 1 : 0,
+                'is_read': mergedIsRead ? 1 : 0,
+                'finished_at': mergedFinishedAt,
+                'is_hidden': mergedHidden ? 1 : 0,
+                'shelf_ids_json': nextShelfJson,
+                'updated_at': mergedUpdatedAt > 0 ? mergedUpdatedAt : now,
+              },
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+            changed = true;
+          }
+        }
+      }
+
+      // 4. Garantir vínculos das prateleiras remotas para livros locais existentes.
+      for (final remoteShelf in remote.shelves) {
+        final shelfId = shelfIdByLowerName[remoteShelf.name.trim().toLowerCase()];
+        if (shelfId == null) continue;
+        for (final fp in remoteShelf.bookFingerprints) {
+          final matchingBooks = booksByFp[fp];
+          if (matchingBooks != null) {
+            for (final bookRow in matchingBooks) {
+              final path = bookRow['path'] as String?;
+              if (path != null) {
+                await addBookPathToShelf(shelfId, path);
+              }
+            }
+          }
+        }
+      }
+
+      // 5. Mesclar marcadores sem duplicação.
+      final existingBookmarkRows = await txn.query(_bookmarksTable);
+      final existingBookmarkKeys = <String>{};
+      for (final row in existingBookmarkRows) {
+        final rawFp = (row['book_fingerprint'] as String?)?.trim();
+        final path = row['book_path'] as String? ?? '';
+        final fp = (rawFp != null && rawFp.isNotEmpty)
+            ? rawFp
+            : (fpByPath[path] ?? '');
+        final page = (row['page_number'] as num?)?.toInt() ?? 1;
+        final createdAt = (row['created_at'] as num?)?.toInt() ?? 0;
+        final label = (row['label'] as String? ?? '').trim();
+        existingBookmarkKeys.add('$fp|$page|$createdAt|$label');
+      }
+      for (final remoteBm in remote.bookmarks) {
+        if (remoteBm.bookFingerprint.isEmpty) continue;
+        if (!existingBookmarkKeys.add(remoteBm.dedupeKey)) continue;
+        final localPath =
+            (booksByFp[remoteBm.bookFingerprint]?.firstOrNull?['path']
+                    as String?) ??
+                '';
+        await txn.insert(
+          _bookmarksTable,
+          <String, Object?>{
+            'book_path': localPath,
+            'book_fingerprint': remoteBm.bookFingerprint,
+            'page_number': remoteBm.pageNumber,
+            'chapter_progress': remoteBm.chapterProgress,
+            'label': remoteBm.label,
+            'created_at': remoteBm.createdAt,
+          },
+        );
+        changed = true;
+      }
+
+      // 6. Mesclar citações sem duplicação.
+      final existingQuoteRows = await txn.query(_quotesTable);
+      final existingQuoteKeys = <String>{};
+      for (final row in existingQuoteRows) {
+        final rawFp = (row['book_fingerprint'] as String?)?.trim();
+        final path = row['book_path'] as String? ?? '';
+        final fp = (rawFp != null && rawFp.isNotEmpty)
+            ? rawFp
+            : (fpByPath[path] ?? '');
+        final page = (row['page_number'] as num?)?.toInt() ?? 1;
+        final createdAt = (row['created_at'] as num?)?.toInt() ?? 0;
+        final quoteText = (row['quote_text'] as String? ?? '').trim();
+        existingQuoteKeys.add('$fp|$page|$createdAt|$quoteText');
+      }
+      for (final remoteQuote in remote.quotes) {
+        if (remoteQuote.bookFingerprint.isEmpty ||
+            remoteQuote.quoteText.isEmpty) {
+          continue;
+        }
+        if (!existingQuoteKeys.add(remoteQuote.dedupeKey)) continue;
+        final localPath =
+            (booksByFp[remoteQuote.bookFingerprint]?.firstOrNull?['path']
+                    as String?) ??
+                '';
+        await txn.insert(
+          _quotesTable,
+          <String, Object?>{
+            'book_path': localPath,
+            'book_fingerprint': remoteQuote.bookFingerprint,
+            'page_number': remoteQuote.pageNumber,
+            'chapter_progress': remoteQuote.chapterProgress,
+            'quote_text': remoteQuote.quoteText,
+            'note': remoteQuote.note,
+            'color': remoteQuote.color,
+            'created_at': remoteQuote.createdAt,
+          },
+        );
+        changed = true;
+      }
+
+      // 7. Mesclar pastas e itens da lista de desejos sem duplicação.
+      final existingWishlistFolderRows = await txn.query(_wishlistFoldersTable);
+      final wishlistFolderIdByLowerName = <String, int>{};
+      for (final row in existingWishlistFolderRows) {
+        final id = (row['id'] as num?)?.toInt();
+        final name = (row['name'] as String?)?.trim();
+        if (id != null && name != null && name.isNotEmpty) {
+          wishlistFolderIdByLowerName[name.toLowerCase()] = id;
+        }
+      }
+
+      Future<int?> ensureWishlistFolder(String rawName, {int? createdAt}) async {
+        final trimmed = rawName.trim();
+        if (trimmed.isEmpty) return null;
+        final lower = trimmed.toLowerCase();
+        final existingId = wishlistFolderIdByLowerName[lower];
+        if (existingId != null) return existingId;
+        final id = await txn.insert(
+          _wishlistFoldersTable,
+          <String, Object?>{
+            'name': trimmed,
+            'created_at': (createdAt != null && createdAt > 0) ? createdAt : now,
+          },
+        );
+        wishlistFolderIdByLowerName[lower] = id;
+        changed = true;
+        return id;
+      }
+
+      for (final folder in remote.wishlistFolders) {
+        await ensureWishlistFolder(folder.name, createdAt: folder.createdAt);
+      }
+
+      final existingWishlistRows = await txn.query(_wishlistTable);
+      final wishlistIdByNaturalKey = <String, int>{};
+      for (final row in existingWishlistRows) {
+        final id = (row['id'] as num?)?.toInt();
+        final title = (row['title'] as String? ?? '').trim().toLowerCase();
+        final author = (row['author'] as String? ?? '').trim().toLowerCase();
+        if (id != null && title.isNotEmpty) {
+          wishlistIdByNaturalKey['$title|$author'] = id;
+        }
+      }
+
+      final existingFolderItemRows = await txn.query(_wishlistFolderItemsTable);
+      final existingFolderItemPairs = <String>{
+        for (final row in existingFolderItemRows)
+          '${(row['folder_id'] as num?)?.toInt()}|${(row['item_id'] as num?)?.toInt()}',
+      };
+
+      for (final item in remote.wishlistItems) {
+        if (item.title.trim().isEmpty) continue;
+        var itemId = wishlistIdByNaturalKey[item.naturalKey];
+        if (itemId == null) {
+          itemId = await txn.insert(
+            _wishlistTable,
+            <String, Object?>{
+              'title': item.title,
+              'author': item.author,
+              'synopsis': item.synopsis,
+              'genre': item.genre,
+              'series': item.series,
+              'series_index': item.seriesIndex,
+              'published_year': item.publishedYear,
+              'rating': item.rating,
+              'ratings_count': item.ratingsCount,
+              'cover_url': item.coverUrl,
+              'local_cover_path': null,
+              'source': item.source,
+              'is_favorite': item.isFavorite ? 1 : 0,
+              'added_at': item.addedAt > 0 ? item.addedAt : now,
+            },
+          );
+          wishlistIdByNaturalKey[item.naturalKey] = itemId;
+          changed = true;
+        }
+
+        for (final folderName in item.folderNames) {
+          final folderId = await ensureWishlistFolder(folderName);
+          if (folderId == null) continue;
+          final pairKey = '$folderId|$itemId';
+          if (existingFolderItemPairs.add(pairKey)) {
+            await txn.insert(
+              _wishlistFolderItemsTable,
+              <String, Object?>{
+                'folder_id': folderId,
+                'item_id': itemId,
+                'added_at': now,
+              },
+              conflictAlgorithm: ConflictAlgorithm.ignore,
+            );
+            changed = true;
+          }
+        }
+      }
+    });
+
+    return changed;
   }
 
   bool _belongsToAnyRoot(String filePath, List<String> roots) {

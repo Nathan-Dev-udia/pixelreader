@@ -1,14 +1,19 @@
 import 'package:flutter/material.dart';
 
+import '../core/services/firebase_sync_service.dart';
 import '../core/services/saf_storage_service.dart';
 import '../core/services/settings_service.dart';
 import '../core/theme/app_theme.dart';
+import '../models/cloud_sync_payload.dart';
 import '../models/reader_typography.dart';
 
 /// Gerencia preferências persistidas e notifica a UI quando alteradas.
 class SettingsController extends ChangeNotifier {
-  SettingsController(this._service)
-      : _watchedFolders = _service.getWatchedFolders(),
+  SettingsController(
+    this._service, {
+    FirebaseSyncService? cloudSync,
+  })  : _cloudSync = cloudSync ?? FirebaseSyncService.instance,
+        _watchedFolders = _service.getWatchedFolders(),
         _appThemeStyle = _service.getAppThemeStyle(),
         _readingTheme = _service.getReadingTheme(),
         _libraryViewMode = _service.getLibraryViewMode(),
@@ -17,9 +22,11 @@ class SettingsController extends ChangeNotifier {
         _ttsRate = _service.getTtsRate(),
         _ttsPitch = _service.getTtsPitch(),
         _ttsVoiceName = _service.getTtsVoiceName(),
-        _ttsEngine = _service.getTtsEngine();
+        _ttsEngine = _service.getTtsEngine(),
+        _hasSkippedCloudLogin = _service.getSkippedCloudLogin();
 
   final SettingsService _service;
+  final FirebaseSyncService _cloudSync;
 
   List<String> _watchedFolders;
   AppThemeStyle _appThemeStyle;
@@ -31,6 +38,7 @@ class SettingsController extends ChangeNotifier {
   double _ttsPitch;
   String? _ttsVoiceName;
   String _ttsEngine;
+  bool _hasSkippedCloudLogin;
 
   List<String> get watchedFolders => List<String>.unmodifiable(_watchedFolders);
   bool get scanAllStorage => false;
@@ -48,8 +56,16 @@ class SettingsController extends ChangeNotifier {
   double get ttsPitch => _ttsPitch;
   String? get ttsVoiceName => _ttsVoiceName;
   String get ttsEngine => _ttsEngine;
+  bool get hasSkippedCloudLogin => _hasSkippedCloudLogin;
 
   bool get hasSourcesConfigured => _watchedFolders.isNotEmpty;
+
+  Future<void> setSkippedCloudLogin(bool value) async {
+    if (_hasSkippedCloudLogin == value) return;
+    _hasSkippedCloudLogin = value;
+    await _service.setSkippedCloudLogin(value);
+    notifyListeners();
+  }
 
   Future<bool> addWatchedFolder(String folderPath) async {
     final normalized = _normalizePath(folderPath);
@@ -96,6 +112,7 @@ class SettingsController extends ChangeNotifier {
     if (_appThemeStyle == style) return;
     _appThemeStyle = style;
     await _service.setAppThemeStyle(style);
+    await _markPortableSettingChanged();
     notifyListeners();
   }
 
@@ -112,6 +129,7 @@ class SettingsController extends ChangeNotifier {
     if (_readingTheme == theme) return;
     _readingTheme = theme;
     await _service.setReadingTheme(theme);
+    await _markPortableSettingChanged();
     notifyListeners();
   }
 
@@ -119,6 +137,7 @@ class SettingsController extends ChangeNotifier {
     if (_libraryViewMode == mode) return;
     _libraryViewMode = mode;
     await _service.setLibraryViewMode(mode);
+    await _markPortableSettingChanged();
     notifyListeners();
   }
 
@@ -126,6 +145,7 @@ class SettingsController extends ChangeNotifier {
     if (_shelvesGridView == value) return;
     _shelvesGridView = value;
     await _service.setShelvesGridView(value);
+    await _markPortableSettingChanged();
     notifyListeners();
   }
 
@@ -133,6 +153,7 @@ class SettingsController extends ChangeNotifier {
     _typography = settings;
     notifyListeners();
     await _service.setReaderTypography(settings);
+    await _markPortableSettingChanged();
   }
 
   Future<void> resetTypography() {
@@ -145,6 +166,7 @@ class SettingsController extends ChangeNotifier {
     _ttsRate = clamped;
     notifyListeners();
     await _service.setTtsRate(clamped);
+    await _markPortableSettingChanged();
   }
 
   Future<void> setTtsPitch(double value) async {
@@ -153,6 +175,7 @@ class SettingsController extends ChangeNotifier {
     _ttsPitch = clamped;
     notifyListeners();
     await _service.setTtsPitch(clamped);
+    await _markPortableSettingChanged();
   }
 
   Future<void> setTtsVoiceName(String? value) async {
@@ -162,6 +185,7 @@ class SettingsController extends ChangeNotifier {
     _ttsVoiceName = target;
     notifyListeners();
     await _service.setTtsVoiceName(target);
+    await _markPortableSettingChanged();
   }
 
   Future<void> setTtsEngine(String value) async {
@@ -171,6 +195,30 @@ class SettingsController extends ChangeNotifier {
     _ttsEngine = normalized;
     notifyListeners();
     await _service.setTtsEngine(normalized);
+    await _markPortableSettingChanged();
+  }
+
+  CloudSettingsPayload exportCloudSettings() => _service.exportCloudSettings();
+
+  Future<bool> applyCloudSettings(CloudSettingsPayload remote) async {
+    final changed = await _service.mergeCloudSettings(remote);
+    if (!changed) return false;
+    _appThemeStyle = _service.getAppThemeStyle();
+    _readingTheme = _service.getReadingTheme();
+    _libraryViewMode = _service.getLibraryViewMode();
+    _shelvesGridView = _service.getShelvesGridView();
+    _typography = _service.getReaderTypography();
+    _ttsRate = _service.getTtsRate();
+    _ttsPitch = _service.getTtsPitch();
+    _ttsVoiceName = _service.getTtsVoiceName();
+    _ttsEngine = _service.getTtsEngine();
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> _markPortableSettingChanged() async {
+    await _service.touchSettingsUpdatedAt();
+    _cloudSync.schedulePush();
   }
 
   String _normalizePath(String path) {

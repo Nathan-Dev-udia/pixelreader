@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../models/cloud_sync_payload.dart';
 import '../../models/reader_typography.dart';
 import '../theme/app_theme.dart';
 
@@ -25,6 +26,8 @@ class SettingsService {
   static const _keyTtsPitch = 'tts_pitch';
   static const _keyTtsVoiceName = 'tts_voice_name';
   static const _keyTtsEngine = 'tts_engine';
+  static const _keySettingsUpdatedAt = 'cloud_settings_updated_at';
+  static const _keySkippedCloudLogin = 'skipped_cloud_login';
 
   final SharedPreferences _prefs;
 
@@ -179,5 +182,59 @@ class SettingsService {
     final normalized =
         (value == 'edge' || value == 'piper') ? value : 'system';
     return _prefs.setString(_keyTtsEngine, normalized);
+  }
+
+  int getSettingsUpdatedAt() {
+    return _prefs.getInt(_keySettingsUpdatedAt) ?? 0;
+  }
+
+  bool getSkippedCloudLogin() {
+    return _prefs.getBool(_keySkippedCloudLogin) ?? false;
+  }
+
+  Future<void> setSkippedCloudLogin(bool value) {
+    return _prefs.setBool(_keySkippedCloudLogin, value);
+  }
+
+  Future<void> touchSettingsUpdatedAt([int? timestamp]) {
+    return _prefs.setInt(
+      _keySettingsUpdatedAt,
+      timestamp ?? DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+
+  CloudSettingsPayload exportCloudSettings() {
+    return CloudSettingsPayload(
+      appThemeStyle: getAppThemeStyle(),
+      readingTheme: getReadingTheme(),
+      libraryViewMode: getLibraryViewMode(),
+      shelvesGridView: getShelvesGridView(),
+      typography: getReaderTypography(),
+      ttsRate: getTtsRate(),
+      ttsPitch: getTtsPitch(),
+      ttsVoiceName: getTtsVoiceName(),
+      ttsEngine: getTtsEngine(),
+      updatedAt: getSettingsUpdatedAt(),
+    );
+  }
+
+  Future<bool> mergeCloudSettings(CloudSettingsPayload remote) async {
+    final localUpdatedAt = getSettingsUpdatedAt();
+    if (remote.updatedAt <= localUpdatedAt) {
+      return false;
+    }
+    await Future.wait(<Future<void>>[
+      setAppThemeStyle(remote.appThemeStyle),
+      setReadingTheme(remote.readingTheme),
+      setLibraryViewMode(remote.libraryViewMode),
+      setShelvesGridView(remote.shelvesGridView),
+      setReaderTypography(remote.typography),
+      setTtsRate(remote.ttsRate),
+      setTtsPitch(remote.ttsPitch),
+      setTtsVoiceName(remote.ttsVoiceName),
+      setTtsEngine(remote.ttsEngine),
+      touchSettingsUpdatedAt(remote.updatedAt),
+    ]);
+    return true;
   }
 }

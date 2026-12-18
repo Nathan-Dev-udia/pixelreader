@@ -99,98 +99,101 @@ class _LibraryScreenState extends State<LibraryScreen>
     final action = await showModalBottomSheet<String>(
       context: context,
       useSafeArea: true,
+      isScrollControlled: true,
       builder: (context) {
         final theme = Theme.of(context);
         return SafeArea(
           top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              ListTile(
-                title: Text(
-                  book.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontFamily: 'serif',
-                    fontWeight: FontWeight.w600,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                ListTile(
+                  title: Text(
+                    book.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontFamily: 'serif',
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    book.author != null && book.author!.isNotEmpty
+                        ? '${book.author!} • ${book.formatLabel}'
+                        : '${book.folderName} • ${book.formatLabel}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                subtitle: Text(
-                  book.author != null && book.author!.isNotEmpty
-                      ? '${book.author!} • ${book.formatLabel}'
-                      : '${book.folderName} • ${book.formatLabel}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.menu_book_rounded),
+                  title: Text(book.hasStarted ? 'Continuar lendo' : 'Abrir livro'),
+                  onTap: () => Navigator.of(context).pop('open'),
                 ),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.menu_book_rounded),
-                title: Text(book.hasStarted ? 'Continuar lendo' : 'Abrir livro'),
-                onTap: () => Navigator.of(context).pop('open'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.info_outline_rounded),
-                title: const Text('Ver detalhes'),
-                subtitle: const Text(
-                  'Sinopse, autor, gênero, avaliações e capas alternativas',
+                ListTile(
+                  leading: const Icon(Icons.info_outline_rounded),
+                  title: const Text('Ver detalhes'),
+                  subtitle: const Text(
+                    'Sinopse, autor, gênero, avaliações e capas alternativas',
+                  ),
+                  onTap: () => Navigator.of(context).pop('details'),
                 ),
-                onTap: () => Navigator.of(context).pop('details'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.collections_bookmark_outlined),
-                title: const Text('Prateleiras'),
-                subtitle: const Text('Adicionar ou remover de listas/pastas'),
-                onTap: () => Navigator.of(context).pop('shelves'),
-              ),
-              ListTile(
-                leading: Icon(
-                  book.isFavorite
-                      ? Icons.star_rounded
-                      : Icons.star_border_rounded,
+                ListTile(
+                  leading: const Icon(Icons.collections_bookmark_outlined),
+                  title: const Text('Prateleiras'),
+                  subtitle: const Text('Adicionar ou remover de listas/pastas'),
+                  onTap: () => Navigator.of(context).pop('shelves'),
                 ),
-                title: Text(
-                  book.isFavorite ? 'Remover dos favoritos' : 'Favoritar',
+                ListTile(
+                  leading: Icon(
+                    book.isFavorite
+                        ? Icons.star_rounded
+                        : Icons.star_border_rounded,
+                  ),
+                  title: Text(
+                    book.isFavorite ? 'Remover dos favoritos' : 'Favoritar',
+                  ),
+                  onTap: () => Navigator.of(context).pop('favorite'),
                 ),
-                onTap: () => Navigator.of(context).pop('favorite'),
-              ),
-              ListTile(
-                leading: Icon(
-                  book.isRead
-                      ? Icons.check_circle_rounded
-                      : Icons.check_circle_outline_rounded,
+                ListTile(
+                  leading: Icon(
+                    book.isRead
+                        ? Icons.check_circle_rounded
+                        : Icons.check_circle_outline_rounded,
+                  ),
+                  title: Text(
+                    book.isRead ? 'Desmarcar como lido' : 'Marcar como lido',
+                  ),
+                  onTap: () => Navigator.of(context).pop('toggle_read'),
                 ),
-                title: Text(
-                  book.isRead ? 'Desmarcar como lido' : 'Marcar como lido',
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.visibility_off_outlined),
+                  title: const Text('Ocultar da biblioteca'),
+                  subtitle: const Text(
+                    'Mantém o arquivo no aparelho; restaurável em Ajustes',
+                  ),
+                  onTap: () => Navigator.of(context).pop('hide'),
                 ),
-                onTap: () => Navigator.of(context).pop('toggle_read'),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.visibility_off_outlined),
-                title: const Text('Ocultar da biblioteca'),
-                subtitle: const Text(
-                  'Mantém o arquivo no aparelho; restaurável em Ajustes',
+                ListTile(
+                  leading: Icon(
+                    Icons.delete_forever_outlined,
+                    color: theme.colorScheme.error,
+                  ),
+                  title: Text(
+                    'Excluir do aparelho',
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                  subtitle: const Text(
+                    'Apaga o arquivo do armazenamento do telefone',
+                  ),
+                  onTap: () => Navigator.of(context).pop('delete_device'),
                 ),
-                onTap: () => Navigator.of(context).pop('hide'),
-              ),
-              ListTile(
-                leading: Icon(
-                  Icons.delete_forever_outlined,
-                  color: theme.colorScheme.error,
-                ),
-                title: Text(
-                  'Excluir do aparelho',
-                  style: TextStyle(color: theme.colorScheme.error),
-                ),
-                subtitle: const Text(
-                  'Apaga o arquivo do armazenamento do telefone',
-                ),
-                onTap: () => Navigator.of(context).pop('delete_device'),
-              ),
-              const SizedBox(height: 8),
-            ],
+                const SizedBox(height: 8),
+              ],
+            ),
           ),
         );
       },

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../controllers/library_controller.dart';
 import '../../controllers/settings_controller.dart';
 import '../../core/services/app_update_service.dart';
+import '../../core/services/firebase_sync_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/book.dart';
 import '../folders/folders_screen.dart';
@@ -130,6 +131,18 @@ class SettingsScreen extends StatelessWidget {
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: <Widget>[
+              Text(
+                'Conta e backup na nuvem',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              _CloudSyncCard(
+                settingsController: settingsController,
+                libraryController: libraryController,
+              ),
+              const SizedBox(height: 16),
               Text(
                 'Biblioteca e pastas',
                 style: theme.textTheme.titleSmall?.copyWith(
@@ -449,6 +462,249 @@ class _AboutAndUpdateCardState extends State<_AboutAndUpdateCard> {
           ],
         ],
       ),
+    );
+  }
+}
+
+class _CloudSyncCard extends StatelessWidget {
+  const _CloudSyncCard({
+    required this.settingsController,
+    required this.libraryController,
+  });
+
+  final SettingsController settingsController;
+  final LibraryController libraryController;
+
+  String _formatLastSync(DateTime dt) {
+    final now = DateTime.now();
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    final sameDay =
+        dt.year == now.year && dt.month == now.month && dt.day == now.day;
+    if (sameDay) {
+      return 'Hoje às $hh:$mm';
+    }
+    final dd = dt.day.toString().padLeft(2, '0');
+    final mo = dt.month.toString().padLeft(2, '0');
+    return '$dd/$mo às $hh:$mm';
+  }
+
+  Future<void> _handleSignIn(
+    BuildContext context,
+    FirebaseSyncService syncService,
+  ) async {
+    syncService.attachControllers(
+      libraryController: libraryController,
+      settingsController: settingsController,
+    );
+    final ok = await syncService.signInWithGoogle();
+    if (!context.mounted) return;
+    if (ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Conta conectada! Backup na nuvem sincronizado.'),
+        ),
+      );
+    } else if (syncService.lastError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(syncService.lastError!)),
+      );
+    }
+  }
+
+  Future<void> _handleSignOut(
+    BuildContext context,
+    FirebaseSyncService syncService,
+  ) async {
+    await settingsController.setSkippedCloudLogin(true);
+    await syncService.signOut();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Conta desconectada. Seus dados locais continuam salvos no aparelho.',
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final syncService = FirebaseSyncService.instance;
+    return AnimatedBuilder(
+      animation: syncService,
+      builder: (context, _) {
+        final theme = Theme.of(context);
+        final colorScheme = theme.colorScheme;
+
+        if (!syncService.isSignedIn) {
+          return Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Icon(
+                        Icons.cloud_upload_outlined,
+                        color: colorScheme.primary,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Sincronizar na nuvem',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Seus livros continuam salvos localmente. Conecte sua conta Google (Gmail) para fazer backup automático de metadados, progresso, retrospectiva anual, prateleiras, citações e lista de desejos.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  if (syncService.lastError != null) ...<Widget>[
+                    const SizedBox(height: 8),
+                    Text(
+                      syncService.lastError!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colorScheme.error,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    onPressed: syncService.isBusy
+                        ? null
+                        : () => _handleSignIn(context, syncService),
+                    icon: syncService.isBusy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.login_rounded, size: 18),
+                    label: Text(
+                      syncService.isBusy
+                          ? 'Conectando...'
+                          : 'Entrar com Google',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        final photoUrl = syncService.userPhotoUrl;
+        final displayName = syncService.userDisplayName?.trim();
+        final email = syncService.userEmail?.trim();
+        final lastSyncedAt = syncService.lastSyncedAt;
+
+        final statusText = syncService.isSyncing
+            ? 'Sincronizando com a nuvem...'
+            : lastSyncedAt != null
+            ? 'Última sincronização: ${_formatLastSync(lastSyncedAt)}'
+            : syncService.hasPendingPush
+            ? 'Alterações locais aguardando internet para sincronizar.'
+            : 'Sincronização automática ativada quando houver internet.';
+
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    CircleAvatar(
+                      radius: 20,
+                      backgroundColor: colorScheme.primaryContainer,
+                      foregroundImage:
+                          (photoUrl != null && photoUrl.isNotEmpty)
+                          ? NetworkImage(photoUrl)
+                          : null,
+                      onForegroundImageError:
+                          (photoUrl != null && photoUrl.isNotEmpty)
+                          ? (_, _) {}
+                          : null,
+                      child: Icon(
+                        Icons.person_outline_rounded,
+                        color: colorScheme.onPrimaryContainer,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            (displayName != null && displayName.isNotEmpty)
+                                ? displayName
+                                : 'Conta Google conectada',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (email != null && email.isNotEmpty)
+                            Text(
+                              email,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (syncService.isSyncing)
+                      const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  statusText,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                if (syncService.lastError != null) ...<Widget>[
+                  const SizedBox(height: 6),
+                  Text(
+                    syncService.lastError!,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colorScheme.error,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: syncService.isBusy
+                        ? null
+                        : () => _handleSignOut(context, syncService),
+                    icon: const Icon(Icons.logout_rounded, size: 18),
+                    label: const Text('Sair'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

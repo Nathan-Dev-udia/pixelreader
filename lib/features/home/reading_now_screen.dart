@@ -63,73 +63,76 @@ class ReadingNowScreen extends StatelessWidget {
     final action = await showModalBottomSheet<String>(
       context: context,
       useSafeArea: true,
+      isScrollControlled: true,
       builder: (sheetContext) {
         return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              ListTile(
-                title: Text(
-                  book.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontFamily: 'serif',
-                    fontWeight: FontWeight.w600,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                ListTile(
+                  title: Text(
+                    book.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontFamily: 'serif',
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    book.author != null && book.author!.isNotEmpty
+                        ? '${book.author!} • ${book.formatLabel}'
+                        : '${book.folderName} • ${book.formatLabel}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                subtitle: Text(
-                  book.author != null && book.author!.isNotEmpty
-                      ? '${book.author!} • ${book.formatLabel}'
-                      : '${book.folderName} • ${book.formatLabel}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.menu_book_rounded),
+                  title: Text(book.hasStarted ? 'Continuar lendo' : 'Abrir livro'),
+                  onTap: () => Navigator.of(sheetContext).pop('open'),
                 ),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.menu_book_rounded),
-                title: Text(book.hasStarted ? 'Continuar lendo' : 'Abrir livro'),
-                onTap: () => Navigator.of(sheetContext).pop('open'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.info_outline_rounded),
-                title: const Text('Ver detalhes'),
-                subtitle: const Text(
-                  'Sinopse, autor, gênero, avaliações e capas alternativas',
+                ListTile(
+                  leading: const Icon(Icons.info_outline_rounded),
+                  title: const Text('Ver detalhes'),
+                  subtitle: const Text(
+                    'Sinopse, autor, gênero, avaliações e capas alternativas',
+                  ),
+                  onTap: () => Navigator.of(sheetContext).pop('details'),
                 ),
-                onTap: () => Navigator.of(sheetContext).pop('details'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.collections_bookmark_outlined),
-                title: const Text('Prateleiras'),
-                subtitle: const Text('Adicionar ou remover de listas/pastas'),
-                onTap: () => Navigator.of(sheetContext).pop('shelves'),
-              ),
-              ListTile(
-                leading: Icon(
-                  book.isFavorite
-                      ? Icons.star_rounded
-                      : Icons.star_border_rounded,
+                ListTile(
+                  leading: const Icon(Icons.collections_bookmark_outlined),
+                  title: const Text('Prateleiras'),
+                  subtitle: const Text('Adicionar ou remover de listas/pastas'),
+                  onTap: () => Navigator.of(sheetContext).pop('shelves'),
                 ),
-                title: Text(
-                  book.isFavorite ? 'Remover dos favoritos' : 'Favoritar',
+                ListTile(
+                  leading: Icon(
+                    book.isFavorite
+                        ? Icons.star_rounded
+                        : Icons.star_border_rounded,
+                  ),
+                  title: Text(
+                    book.isFavorite ? 'Remover dos favoritos' : 'Favoritar',
+                  ),
+                  onTap: () => Navigator.of(sheetContext).pop('favorite'),
                 ),
-                onTap: () => Navigator.of(sheetContext).pop('favorite'),
-              ),
-              ListTile(
-                leading: Icon(
-                  book.isRead
-                      ? Icons.check_circle_rounded
-                      : Icons.check_circle_outline_rounded,
+                ListTile(
+                  leading: Icon(
+                    book.isRead
+                        ? Icons.check_circle_rounded
+                        : Icons.check_circle_outline_rounded,
+                  ),
+                  title: Text(
+                    book.isRead ? 'Desmarcar como lido' : 'Marcar como lido',
+                  ),
+                  onTap: () => Navigator.of(sheetContext).pop('toggle_read'),
                 ),
-                title: Text(
-                  book.isRead ? 'Desmarcar como lido' : 'Marcar como lido',
-                ),
-                onTap: () => Navigator.of(sheetContext).pop('toggle_read'),
-              ),
-              const SizedBox(height: 8),
-            ],
+                const SizedBox(height: 8),
+              ],
+            ),
           ),
         );
       },

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../core/database/app_database.dart';
 import '../core/services/book_metadata_service.dart';
 import '../core/services/cover_service.dart';
+import '../core/services/firebase_sync_service.dart';
 import '../core/services/google_drive_service.dart';
 import '../core/services/permission_service.dart';
 import '../core/services/saf_storage_service.dart';
@@ -33,15 +34,18 @@ class LibraryController extends ChangeNotifier {
     AppDatabase? database,
     CoverService? coverService,
     GoogleDriveService? driveService,
+    FirebaseSyncService? cloudSync,
   })  : _settings = settings,
         _database = database ?? AppDatabase.instance,
         _coverService = coverService ?? CoverService.instance,
-        _driveService = driveService ?? GoogleDriveService.instance;
+        _driveService = driveService ?? GoogleDriveService.instance,
+        _cloudSync = cloudSync ?? FirebaseSyncService.instance;
 
   final SettingsController _settings;
   final AppDatabase _database;
   final CoverService _coverService;
   final GoogleDriveService _driveService;
+  final FirebaseSyncService _cloudSync;
 
   List<Book> _allBooks = const <Book>[];
   List<Shelf> _shelves = const <Shelf>[];
@@ -290,6 +294,18 @@ class LibraryController extends ChangeNotifier {
     return filtered;
   }
 
+  /// Recarrega os dados locais do SQLite após um merge da nuvem.
+  Future<void> reloadFromDatabase() async {
+    _allBooks = await _database.getAllBooks();
+    _shelves = await _database.getAllShelves();
+    _shelfBookPaths = await _database.getAllShelfMemberships();
+    _wishlistItems = await _database.getAllWishlistItems();
+    _wishlistFolders = await _database.getAllWishlistFolders();
+    _wishlistFolderItemIds =
+        await _database.getAllWishlistFolderMemberships();
+    notifyListeners();
+  }
+
   /// Carrega imediatamente o cache do SQLite e inicia sincronização se houver origem.
   Future<void> initialize() async {
     _isLoading = true;
@@ -313,6 +329,15 @@ class LibraryController extends ChangeNotifier {
 
     if (_settings.hasSourcesConfigured && _hasPermission) {
       await refreshLibrary();
+    }
+
+    if (_cloudSync.isSignedIn) {
+      unawaited(
+        _cloudSync.syncNow(
+          libraryController: this,
+          settingsController: _settings,
+        ),
+      );
     }
   }
 
@@ -474,6 +499,7 @@ class LibraryController extends ChangeNotifier {
         unawaited(_driveService.syncFromLocalBook(updated));
       }
     }
+    _cloudSync.schedulePush();
   }
 
   Book? _findBookByPath(String path) {
@@ -780,6 +806,7 @@ class LibraryController extends ChangeNotifier {
       isRead: nextRead,
       finishedAt: nextFinishedAt,
     );
+    _cloudSync.schedulePush();
   }
 
   Future<void> clearCoverCache() async {
