@@ -7,11 +7,15 @@ import 'package:flutter/material.dart';
 import '../../controllers/library_controller.dart';
 import '../../controllers/settings_controller.dart';
 import '../../core/services/app_update_service.dart';
+import '../../core/services/external_file_intent_service.dart';
+import '../../core/services/file_fingerprint.dart';
 import '../../core/services/firebase_sync_service.dart';
 import '../../core/services/tts_service.dart';
 import '../../models/book.dart';
 import '../folders/folders_screen.dart';
 import '../library/library_screen.dart';
+import '../reader/epub_reader_screen.dart';
+import '../reader/reader_screen.dart';
 import '../settings/settings_screen.dart';
 import '../update/app_update_dialog.dart';
 import '../wishlist/wishlist_screen.dart';
@@ -38,6 +42,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _selectedIndex = 0;
   String? _lastSavedTtsBookPath;
   int _lastSavedTtsPage = -1;
+  StreamSubscription<ExternalOpenFileRequest>? _externalFileSub;
 
   @override
   void initState() {
@@ -45,16 +50,80 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     TtsService.instance.ensureListening();
     TtsService.instance.addListener(_onGlobalTtsChanged);
+    if (!kIsWeb && Platform.isAndroid) {
+      _externalFileSub = ExternalFileIntentService.instance.onFileOpened
+          .listen((req) {
+            unawaited(_openExternalBook(req));
+          });
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkAppUpdatesOnStartup();
+      if (!kIsWeb && Platform.isAndroid) {
+        unawaited(_consumeInitialExternalFile());
+      }
     });
   }
 
   @override
   void dispose() {
+    unawaited(_externalFileSub?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     TtsService.instance.removeListener(_onGlobalTtsChanged);
     super.dispose();
+  }
+
+  Future<void> _consumeInitialExternalFile() async {
+    final pending =
+        await ExternalFileIntentService.instance.consumePendingFile();
+    if (pending != null && mounted) {
+      await _openExternalBook(pending);
+    }
+  }
+
+  Future<void> _openExternalBook(ExternalOpenFileRequest request) async {
+    if (!mounted) return;
+    final file = File(request.path);
+    if (!await file.exists()) return;
+
+    final fingerprint = computeFileFingerprintSync(file);
+    Book? existingBook;
+    for (final book in widget.libraryController.allBooks) {
+      if (book.path == request.path ||
+          (fingerprint != null && book.fingerprint == fingerprint)) {
+        existingBook = book;
+        break;
+      }
+    }
+
+    final bookToOpen =
+        existingBook ??
+        Book(
+          path: request.path,
+          title: request.title,
+          folderPath: file.parent.path,
+          fileSize: request.fileSize > 0
+              ? request.fileSize
+              : await file.length(),
+          modifiedAt: request.modifiedAt,
+          fingerprint: fingerprint,
+        );
+
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (context) => (request.isEpub || bookToOpen.format == BookFormat.epub)
+            ? EpubReaderScreen(
+                book: bookToOpen,
+                settingsController: widget.settingsController,
+                libraryController: widget.libraryController,
+              )
+            : ReaderScreen(
+                book: bookToOpen,
+                settingsController: widget.settingsController,
+                libraryController: widget.libraryController,
+              ),
+      ),
+    );
   }
 
   @override

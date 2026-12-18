@@ -5,8 +5,10 @@ import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.KeyEvent
 import androidx.core.content.FileProvider
@@ -26,6 +28,8 @@ class MainActivity : FlutterActivity() {
         private const val VOLUME_KEYS_CHANNEL = "com.ondapixel.pixelreader/volume_keys"
         private const val VOLUME_KEYS_EVENTS_CHANNEL = "com.ondapixel.pixelreader/volume_keys_events"
         private const val SAF_CHANNEL = "com.ondapixel.pixelreader/saf"
+        private const val OPEN_FILE_CHANNEL = "com.ondapixel.pixelreader/open_file"
+        private const val OPEN_FILE_EVENTS_CHANNEL = "com.ondapixel.pixelreader/open_file_events"
         private const val REQ_INSTALL_PERMISSION = 4203
         private const val REQ_PICK_SAF_FOLDER = 4204
     }
@@ -37,9 +41,24 @@ class MainActivity : FlutterActivity() {
     private var pendingInstallApkPath: String? = null
     private var pendingSafPickResult: MethodChannel.Result? = null
     @Volatile
+    private var openFileEventSink: EventChannel.EventSink? = null
+    @Volatile
+    private var pendingOpenFile: Map<String, Any>? = null
+    @Volatile
     private var interceptVolumeKeys: Boolean = false
     @Volatile
     private var volumeKeyEventSink: EventChannel.EventSink? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        handleIncomingViewIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingViewIntent(intent)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -112,6 +131,29 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 handleSafMethodCall(call, result)
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, OPEN_FILE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "consumePendingFile" -> {
+                        val pending = pendingOpenFile
+                        pendingOpenFile = null
+                        result.success(pending)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, OPEN_FILE_EVENTS_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    openFileEventSink = events
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    openFileEventSink = null
+                }
+            })
     }
 
     private fun handleSafMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -519,9 +561,88 @@ class MainActivity : FlutterActivity() {
         return true
     }
 
+    private fun handleIncomingViewIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val uri = intent.data ?: return
+        executor.execute {
+            try {
+                val payload = stageExternalUriToCache(uri) ?: return@execute
+                mainHandler.post {
+                    val sink = openFileEventSink
+                    if (sink != null) {
+                        sink.success(payload)
+                    } else {
+                        pendingOpenFile = payload
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun stageExternalUriToCache(uri: Uri): Map<String, Any>? {
+        val rawName = resolveDisplayName(uri)
+        val mime = contentResolver.getType(uri)?.lowercase()
+        val ext = when {
+            rawName.lowercase().endsWith(".epub") || mime == "application/epub+zip" -> ".epub"
+            rawName.lowercase().endsWith(".pdf") || mime == "application/pdf" -> ".pdf"
+            else -> return null
+        }
+
+        val cleanBase = rawName
+            .replace(Regex("""\.(pdf|epub)$""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""[^\w\s.\-()]"""), "_")
+            .trim()
+            .ifEmpty { "documento" }
+        val safeFileName = "$cleanBase$ext"
+        val dir = File(cacheDir, "external_books").apply { mkdirs() }
+        val targetFile = File(dir, "${System.currentTimeMillis()}_$safeFileName")
+
+        contentResolver.openInputStream(uri)?.use { input ->
+            targetFile.outputStream().use { output ->
+                input.copyTo(output)
+            }
+        } ?: return null
+
+        if (!targetFile.exists() || targetFile.length() <= 0L) {
+            return null
+        }
+
+        return mapOf(
+            "path" to targetFile.absolutePath,
+            "title" to cleanBase,
+            "fileSize" to targetFile.length(),
+            "modifiedAt" to System.currentTimeMillis(),
+        )
+    }
+
+    private fun resolveDisplayName(uri: Uri): String {
+        if (uri.scheme == "content") {
+            contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0) {
+                        val name = cursor.getString(index)?.trim()
+                        if (!name.isNullOrEmpty()) return name
+                    }
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: "documento"
+    }
+
     override fun onDestroy() {
         interceptVolumeKeys = false
         volumeKeyEventSink = null
+        openFileEventSink = null
         TtsPlaybackService.eventSink = null
         pendingSafPickResult = null
         executor.shutdown()
