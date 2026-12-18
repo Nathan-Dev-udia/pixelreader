@@ -6,7 +6,7 @@ Lista de tarefas e funcionalidades planejadas para a evolução do **PixelReader
 
 - [x] Configurar build do APK de release assinado no GitHub Actions (`arm64`) e publicação automática na aba Releases.
 - [x] Implementar verificação de atualização no app via GitHub Releases com instalador interno (`AppUpdateService` / `AppUpdateDialog`).
-- [ ] **Publicação na Google Play Store (em andamento):** preparação técnica concluída — `applicationId` definido para `com.ondapixel.pixelreader`, acesso a arquivos migrado para SAF (`MANAGE_EXTERNAL_STORAGE` removido), flavors `play`/`github` configurados (`REQUEST_INSTALL_PACKAGES` e auto-atualizador isolados no flavor `github`) e workflow `.github/workflows/build-play-aab.yml` criado para gerar o `.aab` assinado. Pendentes: gerar o `.aab` assinado com a keystore de upload (via CI ou `android/key.properties`) e preencher ficha, Política de Privacidade e teste fechado no Play Console.
+- [ ] **Publicação na Google Play Store (em andamento):** preparação técnica concluída — `applicationId` definido para `com.ondapixel.pixelreader`, acesso a arquivos migrado para SAF (`MANAGE_EXTERNAL_STORAGE` removido), flavors `play`/`github` configurados (`REQUEST_INSTALL_PACKAGES` e auto-atualizador isolados no flavor `github`) e workflow `.github/workflows/build-play-aab.yml` criado para gerar o `.aab` assinado. Pendentes: concluir ficha, Política de Privacidade e teste fechado no Play Console; e investigar o aviso *"Este app só está disponível para seus outros dispositivos"* no **Motorola Edge 60 Fusion** durante o Teste Interno (apesar de o `.aab` aceitar páginas de 16 KB, o catálogo indicar compatibilidade na linha Edge 60 e o aparelho ser certificado no Play Protect).
 - [ ] Criar skills do projeto no Antigravity (`.agents/skills/<nome>/SKILL.md`) para automatizar fluxos recorrentes.
 
 ## Base do Projeto e Persistência Local
@@ -48,6 +48,7 @@ Lista de tarefas e funcionalidades planejadas para a evolução do **PixelReader
 - [ ] Ajuste fino de brilho deslizando o dedo na borda da tela.
 - [ ] Hifenização automática no leitor fluido.
 - [ ] Fontes personalizadas ("Minhas fontes"): importar e instalar arquivos `.ttf`/`.otf` próprios.
+- [ ] Melhorar a tela inicial com efeitos sutis de neve ou partículas (com opção de ativar/desativar nos Ajustes e respeitando a opção "Reduzir animações" do sistema).
 
 ## Recursos Avançados de Documentos
 
@@ -69,5 +70,8 @@ Lista de tarefas e funcionalidades planejadas para a evolução do **PixelReader
 ## Áudio (TTS) e Sincronização em Nuvem
 
 - [x] Leitura em voz alta em segundo plano (`TtsPlaybackService`) com tela bloqueada, notificação de mídia, salvamento contínuo da página e suporte multi-motor organizado por idioma (Microsoft Edge Neural Online, Piper Neural Offline via `sherpa_onnx` e vozes nativas do Android).
+- [x] Sincronização local-first na nuvem com Firebase Auth (Google Sign-In) + Cloud Firestore (`FirebaseSyncService`), preservando metadados, progresso, status lido (`finished_at`), prateleiras, marcadores, citações, lista de desejos, exclusões (tombstones) e configurações.
+- [ ] Opção de salvar e sincronizar na nuvem as fotos de capa personalizadas (de livros e prateleiras — revisar como foi implementado no projeto **Pixel Planner**).
+- [ ] Aprimorar o salvamento e a restauração dos livros vinculados dentro das prateleiras na nuvem (preservando a ordem personalizada e garantindo a reconexão automática quando os arquivos forem escaneados novamente ou em outro aparelho).
 - [ ] Configurar OAuth Android / Google Cloud e reativar aba **Drive** (atualmente oculta em `HomeShell`, com estrutura base em `google_drive_service.dart` e `drive_tab_content.dart`) para listar pastas/arquivos do Google Drive e abrir documentos sem baixar definitivamente.
 - [ ] Sincronização via Google Drive (`appDataFolder`) para manter progresso de leitura, marcadores, citações e notas entre dispositivos.
