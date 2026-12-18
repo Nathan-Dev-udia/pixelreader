@@ -28,6 +28,7 @@ class SettingsService {
   static const _keyTtsEngine = 'tts_engine';
   static const _keySettingsUpdatedAt = 'cloud_settings_updated_at';
   static const _keySkippedCloudLogin = 'skipped_cloud_login';
+  static const _keyLastSyncedUid = 'cloud_last_synced_uid';
 
   final SharedPreferences _prefs;
 
@@ -194,6 +195,19 @@ class SettingsService {
 
   Future<void> setSkippedCloudLogin(bool value) {
     return _prefs.setBool(_keySkippedCloudLogin, value);
+  }
+
+  String? getLastSyncedUid() {
+    final value = _prefs.getString(_keyLastSyncedUid)?.trim();
+    return (value == null || value.isEmpty) ? null : value;
+  }
+
+  Future<void> setLastSyncedUid(String? uid) {
+    final trimmed = uid?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      return _prefs.remove(_keyLastSyncedUid);
+    }
+    return _prefs.setString(_keyLastSyncedUid, trimmed);
   }
 
   Future<void> touchSettingsUpdatedAt([int? timestamp]) {

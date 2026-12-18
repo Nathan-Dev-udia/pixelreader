@@ -4,6 +4,51 @@ import '../../controllers/library_controller.dart';
 import '../../controllers/settings_controller.dart';
 import '../../core/services/firebase_sync_service.dart';
 
+/// Pergunta ao usuário o que fazer com os dados locais ao trocar para uma
+/// conta Google diferente da última conta sincronizada no aparelho.
+Future<AccountSwitchChoice> showAccountSwitchDialog(
+  BuildContext context,
+  String accountLabel,
+) async {
+  if (!context.mounted) return AccountSwitchChoice.cancel;
+  final choice = await showDialog<AccountSwitchChoice>(
+    context: context,
+    barrierDismissible: false,
+    builder: (dialogContext) => AlertDialog(
+      icon: Icon(
+        Icons.manage_accounts_outlined,
+        color: Theme.of(dialogContext).colorScheme.primary,
+        size: 32,
+      ),
+      title: const Text('Trocar de conta?'),
+      content: Text(
+        'Você está entrando como $accountLabel, que é diferente da última conta sincronizada neste aparelho.\n\n'
+        'Seus arquivos PDF e EPUB do dispositivo nunca são apagados. Como deseja prosseguir com prateleiras, progresso, citações e lista de desejos?',
+      ),
+      actions: <Widget>[
+        TextButton(
+          onPressed: () =>
+              Navigator.of(dialogContext).pop(AccountSwitchChoice.cancel),
+          child: const Text('Cancelar'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(
+            dialogContext,
+          ).pop(AccountSwitchChoice.mergeWithLocal),
+          child: const Text('Mesclar dados'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(
+            dialogContext,
+          ).pop(AccountSwitchChoice.replaceLocalWithCloud),
+          child: const Text('Usar só esta conta'),
+        ),
+      ],
+    ),
+  );
+  return choice ?? AccountSwitchChoice.cancel;
+}
+
 /// Tela inicial opcional para conectar a conta Google (Gmail) e ativar o
 /// backup automático na nuvem ou continuar usando apenas localmente.
 class CloudLoginScreen extends StatelessWidget {
@@ -27,7 +72,10 @@ class CloudLoginScreen extends StatelessWidget {
       libraryController: libraryController,
       settingsController: settingsController,
     );
-    final ok = await syncService.signInWithGoogle();
+    final ok = await syncService.signInWithGoogle(
+      onAccountSwitchConfirm: (label) =>
+          showAccountSwitchDialog(context, label),
+    );
     if (!context.mounted) return;
     if (!ok && syncService.lastError != null) {
       ScaffoldMessenger.of(context).showSnackBar(

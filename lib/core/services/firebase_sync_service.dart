@@ -10,6 +10,14 @@ import '../../controllers/settings_controller.dart';
 import '../../models/cloud_sync_payload.dart';
 import '../database/app_database.dart';
 
+/// Ação escolhida pelo usuário ao entrar com uma conta Google diferente da
+/// última conta sincronizada no aparelho.
+enum AccountSwitchChoice {
+  replaceLocalWithCloud,
+  mergeWithLocal,
+  cancel,
+}
+
 /// Dados mínimos do usuário autenticado na nuvem.
 class CloudSyncUser {
   const CloudSyncUser({
@@ -87,6 +95,11 @@ class _FirebaseCloudSyncBackend implements CloudSyncBackend {
 
   @override
   Future<CloudSyncUser?> signInWithGoogle() async {
+    // Limpa o cache da última conta selecionada no GoogleSignIn para forçar
+    // o Android a exibir o seletor com todas as contas Google do aparelho.
+    try {
+      await _googleSignIn.signOut();
+    } catch (_) {}
     final account = await _googleSignIn.signIn();
     if (account == null) return null;
 
@@ -273,7 +286,10 @@ class FirebaseSyncService extends ChangeNotifier {
   }
 
   /// Faz login com Google no Firebase Auth e dispara a sincronização inicial.
-  Future<bool> signInWithGoogle() async {
+  Future<bool> signInWithGoogle({
+    Future<AccountSwitchChoice> Function(String accountLabel)?
+    onAccountSwitchConfirm,
+  }) async {
     if (!_isAvailable || _backend == null) {
       _lastError = 'Firebase não configurado neste build.';
       notifyListeners();
@@ -286,11 +302,40 @@ class FirebaseSyncService extends ChangeNotifier {
     notifyListeners();
 
     try {
+      final previousSyncedUid = _settingsController?.lastSyncedUid;
       final user = await _backend!.signInWithGoogle();
       if (user == null) {
         return false;
       }
+
+      if (previousSyncedUid != null &&
+          previousSyncedUid.isNotEmpty &&
+          previousSyncedUid != user.uid &&
+          onAccountSwitchConfirm != null) {
+        final accountLabel =
+            (user.email != null && user.email!.trim().isNotEmpty)
+            ? user.email!.trim()
+            : ((user.displayName != null && user.displayName!.trim().isNotEmpty)
+                  ? user.displayName!.trim()
+                  : 'nova conta');
+        final choice = await onAccountSwitchConfirm(accountLabel);
+        switch (choice) {
+          case AccountSwitchChoice.cancel:
+            try {
+              await _backend!.signOut();
+            } catch (_) {}
+            _currentUser = null;
+            return false;
+          case AccountSwitchChoice.replaceLocalWithCloud:
+            await _database.resetCloudSyncedDataForAccountSwitch();
+            await _libraryController?.reloadFromDatabase();
+          case AccountSwitchChoice.mergeWithLocal:
+            break;
+        }
+      }
+
       _currentUser = user;
+      await _settingsController?.setLastSyncedUid(user.uid);
       notifyListeners();
       await syncNow();
       return true;
@@ -393,6 +438,7 @@ class FirebaseSyncService extends ChangeNotifier {
       _lastSyncedAt = DateTime.now();
       _hasPendingPush = false;
       _lastError = null;
+      await _settingsController?.setLastSyncedUid(user.uid);
       succeeded = true;
     } catch (error) {
       _hasPendingPush = true;

@@ -22,7 +22,7 @@ class AppDatabase {
   static final AppDatabase instance = AppDatabase._();
 
   static const _dbName = 'pixelreader.db';
-  static const _dbVersion = 13;
+  static const _dbVersion = 14;
   static const _booksTable = 'books';
   static const _bookHistoryTable = 'book_history';
   static const _bookmarksTable = 'book_bookmarks';
@@ -32,6 +32,12 @@ class AppDatabase {
   static const _wishlistTable = 'wishlist_items';
   static const _wishlistFoldersTable = 'wishlist_folders';
   static const _wishlistFolderItemsTable = 'wishlist_folder_items';
+  static const _syncTombstonesTable = 'sync_tombstones';
+  static const _tombstoneShelf = 'shelf';
+  static const _tombstoneBookmark = 'bookmark';
+  static const _tombstoneQuote = 'quote';
+  static const _tombstoneWishlistFolder = 'wishlist_folder';
+  static const _tombstoneWishlistItem = 'wishlist_item';
 
   Database? _database;
 
@@ -180,6 +186,14 @@ class AppDatabase {
             note TEXT,
             color TEXT NOT NULL DEFAULT 'yellow',
             created_at INTEGER NOT NULL
+          )
+        ''');
+        await db.execute('''
+          CREATE TABLE $_syncTombstonesTable (
+            entity_type TEXT NOT NULL,
+            entity_key TEXT NOT NULL,
+            deleted_at INTEGER NOT NULL,
+            PRIMARY KEY (entity_type, entity_key)
           )
         ''');
         await db.execute(
@@ -401,9 +415,52 @@ class AppDatabase {
             definition: 'INTEGER',
           );
         }
+        if (oldVersion < 14) {
+          await db.execute('''
+            CREATE TABLE IF NOT EXISTS $_syncTombstonesTable (
+              entity_type TEXT NOT NULL,
+              entity_key TEXT NOT NULL,
+              deleted_at INTEGER NOT NULL,
+              PRIMARY KEY (entity_type, entity_key)
+            )
+          ''');
+        }
       },
     );
     return _database!;
+  }
+
+  Future<void> _recordTombstone(
+    DatabaseExecutor db, {
+    required String entityType,
+    required String entityKey,
+    required int deletedAt,
+  }) async {
+    final normalizedKey = entityKey.trim();
+    if (normalizedKey.isEmpty || deletedAt <= 0) return;
+    await db.insert(
+      _syncTombstonesTable,
+      <String, Object?>{
+        'entity_type': entityType,
+        'entity_key': normalizedKey,
+        'deleted_at': deletedAt,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> _clearTombstone(
+    DatabaseExecutor db, {
+    required String entityType,
+    required String entityKey,
+  }) async {
+    final normalizedKey = entityKey.trim();
+    if (normalizedKey.isEmpty) return;
+    await db.delete(
+      _syncTombstonesTable,
+      where: 'entity_type = ? AND entity_key = ?',
+      whereArgs: <Object?>[entityType, normalizedKey],
+    );
   }
 
   Future<void> _addColumnIfMissing(
@@ -910,6 +967,45 @@ class AppDatabase {
     _notifyUserDataChanged();
   }
 
+  /// Limpa os dados de nuvem/usuário ao trocar de conta Google mantendo os
+  /// arquivos indexados no aparelho (`path`, `folder_path`, `file_fingerprint`)
+  /// para reconectar automaticamente com o backup da nova conta.
+  Future<void> resetCloudSyncedDataForAccountSwitch() async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.delete(_bookHistoryTable);
+      await txn.delete(_shelfBooksTable);
+      await txn.delete(_shelvesTable);
+      await txn.delete(_bookmarksTable);
+      await txn.delete(_quotesTable);
+      await txn.delete(_wishlistFolderItemsTable);
+      await txn.delete(_wishlistFoldersTable);
+      await txn.delete(_wishlistTable);
+      await txn.delete(_syncTombstonesTable);
+      await txn.update(
+        _booksTable,
+        <String, Object?>{
+          'current_page': 1,
+          'chapter_progress': 0.0,
+          'last_read_at': null,
+          'author': null,
+          'synopsis': null,
+          'genre': null,
+          'series': null,
+          'series_index': null,
+          'published_year': null,
+          'rating': null,
+          'ratings_count': null,
+          'is_favorite': 0,
+          'is_read': 0,
+          'finished_at': null,
+          'is_hidden': 0,
+          'updated_at': null,
+        },
+      );
+    });
+  }
+
   Future<List<BookBookmark>> getBookmarksForBook(
     String bookPath, {
     String? fingerprint,
@@ -935,11 +1031,50 @@ class AppDatabase {
 
   Future<void> deleteBookmark(int id) async {
     final db = await database;
-    await db.delete(
-      _bookmarksTable,
-      where: 'id = ?',
-      whereArgs: <Object?>[id],
-    );
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        _bookmarksTable,
+        where: 'id = ?',
+        whereArgs: <Object?>[id],
+        limit: 1,
+      );
+      if (rows.isNotEmpty) {
+        final row = rows.first;
+        var fp = (row['book_fingerprint'] as String?)?.trim() ?? '';
+        if (fp.isEmpty) {
+          final bookPath = row['book_path'] as String? ?? '';
+          if (bookPath.isNotEmpty) {
+            final bookRows = await txn.query(
+              _booksTable,
+              columns: <String>['file_fingerprint'],
+              where: 'path = ?',
+              whereArgs: <Object?>[bookPath],
+              limit: 1,
+            );
+            fp = (bookRows.firstOrNull?['file_fingerprint'] as String?)
+                    ?.trim() ??
+                '';
+          }
+        }
+        if (fp.isNotEmpty) {
+          final page = (row['page_number'] as num?)?.toInt() ?? 1;
+          final createdAt = (row['created_at'] as num?)?.toInt() ?? 0;
+          final label = (row['label'] as String? ?? '').trim();
+          await _recordTombstone(
+            txn,
+            entityType: _tombstoneBookmark,
+            entityKey: '$fp|$page|$createdAt|$label',
+            deletedAt: now,
+          );
+        }
+      }
+      await txn.delete(
+        _bookmarksTable,
+        where: 'id = ?',
+        whereArgs: <Object?>[id],
+      );
+    });
     _notifyUserDataChanged();
   }
 
@@ -996,11 +1131,50 @@ class AppDatabase {
 
   Future<void> deleteQuote(int id) async {
     final db = await database;
-    await db.delete(
-      _quotesTable,
-      where: 'id = ?',
-      whereArgs: <Object?>[id],
-    );
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        _quotesTable,
+        where: 'id = ?',
+        whereArgs: <Object?>[id],
+        limit: 1,
+      );
+      if (rows.isNotEmpty) {
+        final row = rows.first;
+        var fp = (row['book_fingerprint'] as String?)?.trim() ?? '';
+        if (fp.isEmpty) {
+          final bookPath = row['book_path'] as String? ?? '';
+          if (bookPath.isNotEmpty) {
+            final bookRows = await txn.query(
+              _booksTable,
+              columns: <String>['file_fingerprint'],
+              where: 'path = ?',
+              whereArgs: <Object?>[bookPath],
+              limit: 1,
+            );
+            fp = (bookRows.firstOrNull?['file_fingerprint'] as String?)
+                    ?.trim() ??
+                '';
+          }
+        }
+        final quoteText = (row['quote_text'] as String? ?? '').trim();
+        if (fp.isNotEmpty && quoteText.isNotEmpty) {
+          final page = (row['page_number'] as num?)?.toInt() ?? 1;
+          final createdAt = (row['created_at'] as num?)?.toInt() ?? 0;
+          await _recordTombstone(
+            txn,
+            entityType: _tombstoneQuote,
+            entityKey: '$fp|$page|$createdAt|$quoteText',
+            deletedAt: now,
+          );
+        }
+      }
+      await txn.delete(
+        _quotesTable,
+        where: 'id = ?',
+        whereArgs: <Object?>[id],
+      );
+    });
     _notifyUserDataChanged();
   }
 
@@ -1167,13 +1341,20 @@ class AppDatabase {
     final db = await database;
     final trimmed = name.trim();
     final now = DateTime.now().millisecondsSinceEpoch;
-    final id = await db.insert(
-      _shelvesTable,
-      <String, Object?>{
-        'name': trimmed,
-        'created_at': now,
-      },
-    );
+    final id = await db.transaction((txn) async {
+      await _clearTombstone(
+        txn,
+        entityType: _tombstoneShelf,
+        entityKey: trimmed.toLowerCase(),
+      );
+      return txn.insert(
+        _shelvesTable,
+        <String, Object?>{
+          'name': trimmed,
+          'created_at': now,
+        },
+      );
+    });
     _notifyUserDataChanged();
     return Shelf(id: id, name: trimmed, createdAt: now);
   }
@@ -1183,12 +1364,39 @@ class AppDatabase {
     required String name,
   }) async {
     final db = await database;
-    await db.update(
-      _shelvesTable,
-      <String, Object?>{'name': name.trim()},
-      where: 'id = ?',
-      whereArgs: <Object?>[shelfId],
-    );
+    final trimmed = name.trim();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        _shelvesTable,
+        columns: <String>['name'],
+        where: 'id = ?',
+        whereArgs: <Object?>[shelfId],
+        limit: 1,
+      );
+      final oldName = (rows.firstOrNull?['name'] as String?)?.trim();
+      if (oldName != null &&
+          oldName.isNotEmpty &&
+          oldName.toLowerCase() != trimmed.toLowerCase()) {
+        await _recordTombstone(
+          txn,
+          entityType: _tombstoneShelf,
+          entityKey: oldName.toLowerCase(),
+          deletedAt: now,
+        );
+      }
+      await _clearTombstone(
+        txn,
+        entityType: _tombstoneShelf,
+        entityKey: trimmed.toLowerCase(),
+      );
+      await txn.update(
+        _shelvesTable,
+        <String, Object?>{'name': trimmed},
+        where: 'id = ?',
+        whereArgs: <Object?>[shelfId],
+      );
+    });
     _notifyUserDataChanged();
   }
 
@@ -1207,7 +1415,24 @@ class AppDatabase {
 
   Future<void> deleteShelf(int shelfId) async {
     final db = await database;
+    final now = DateTime.now().millisecondsSinceEpoch;
     await db.transaction((txn) async {
+      final rows = await txn.query(
+        _shelvesTable,
+        columns: <String>['name'],
+        where: 'id = ?',
+        whereArgs: <Object?>[shelfId],
+        limit: 1,
+      );
+      final name = (rows.firstOrNull?['name'] as String?)?.trim();
+      if (name != null && name.isNotEmpty) {
+        await _recordTombstone(
+          txn,
+          entityType: _tombstoneShelf,
+          entityKey: name.toLowerCase(),
+          deletedAt: now,
+        );
+      }
       await txn.delete(
         _shelfBooksTable,
         where: 'shelf_id = ?',
@@ -1284,14 +1509,44 @@ class AppDatabase {
 
   Future<WishlistItem> insertWishlistItem(WishlistItem item) async {
     final db = await database;
-    final id = await db.insert(_wishlistTable, item.toMap());
+    final naturalKey =
+        '${item.title.trim().toLowerCase()}|${(item.author ?? '').trim().toLowerCase()}';
+    final id = await db.transaction((txn) async {
+      await _clearTombstone(
+        txn,
+        entityType: _tombstoneWishlistItem,
+        entityKey: naturalKey,
+      );
+      return txn.insert(_wishlistTable, item.toMap());
+    });
     _notifyUserDataChanged();
     return item.copyWith(id: id);
   }
 
   Future<void> deleteWishlistItem(int id) async {
     final db = await database;
+    final now = DateTime.now().millisecondsSinceEpoch;
     await db.transaction((txn) async {
+      final rows = await txn.query(
+        _wishlistTable,
+        columns: <String>['title', 'author'],
+        where: 'id = ?',
+        whereArgs: <Object?>[id],
+        limit: 1,
+      );
+      if (rows.isNotEmpty) {
+        final title = (rows.first['title'] as String? ?? '').trim().toLowerCase();
+        final author =
+            (rows.first['author'] as String? ?? '').trim().toLowerCase();
+        if (title.isNotEmpty) {
+          await _recordTombstone(
+            txn,
+            entityType: _tombstoneWishlistItem,
+            entityKey: '$title|$author',
+            deletedAt: now,
+          );
+        }
+      }
       await txn.delete(
         _wishlistFolderItemsTable,
         where: 'item_id = ?',
@@ -1359,13 +1614,20 @@ class AppDatabase {
     final db = await database;
     final trimmed = name.trim();
     final now = DateTime.now().millisecondsSinceEpoch;
-    final id = await db.insert(
-      _wishlistFoldersTable,
-      <String, Object?>{
-        'name': trimmed,
-        'created_at': now,
-      },
-    );
+    final id = await db.transaction((txn) async {
+      await _clearTombstone(
+        txn,
+        entityType: _tombstoneWishlistFolder,
+        entityKey: trimmed.toLowerCase(),
+      );
+      return txn.insert(
+        _wishlistFoldersTable,
+        <String, Object?>{
+          'name': trimmed,
+          'created_at': now,
+        },
+      );
+    });
     _notifyUserDataChanged();
     return WishlistFolder(id: id, name: trimmed, createdAt: now);
   }
@@ -1375,12 +1637,39 @@ class AppDatabase {
     required String name,
   }) async {
     final db = await database;
-    await db.update(
-      _wishlistFoldersTable,
-      <String, Object?>{'name': name.trim()},
-      where: 'id = ?',
-      whereArgs: <Object?>[folderId],
-    );
+    final trimmed = name.trim();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        _wishlistFoldersTable,
+        columns: <String>['name'],
+        where: 'id = ?',
+        whereArgs: <Object?>[folderId],
+        limit: 1,
+      );
+      final oldName = (rows.firstOrNull?['name'] as String?)?.trim();
+      if (oldName != null &&
+          oldName.isNotEmpty &&
+          oldName.toLowerCase() != trimmed.toLowerCase()) {
+        await _recordTombstone(
+          txn,
+          entityType: _tombstoneWishlistFolder,
+          entityKey: oldName.toLowerCase(),
+          deletedAt: now,
+        );
+      }
+      await _clearTombstone(
+        txn,
+        entityType: _tombstoneWishlistFolder,
+        entityKey: trimmed.toLowerCase(),
+      );
+      await txn.update(
+        _wishlistFoldersTable,
+        <String, Object?>{'name': trimmed},
+        where: 'id = ?',
+        whereArgs: <Object?>[folderId],
+      );
+    });
     _notifyUserDataChanged();
   }
 
@@ -1399,7 +1688,24 @@ class AppDatabase {
 
   Future<void> deleteWishlistFolder(int folderId) async {
     final db = await database;
+    final now = DateTime.now().millisecondsSinceEpoch;
     await db.transaction((txn) async {
+      final rows = await txn.query(
+        _wishlistFoldersTable,
+        columns: <String>['name'],
+        where: 'id = ?',
+        whereArgs: <Object?>[folderId],
+        limit: 1,
+      );
+      final name = (rows.firstOrNull?['name'] as String?)?.trim();
+      if (name != null && name.isNotEmpty) {
+        await _recordTombstone(
+          txn,
+          entityType: _tombstoneWishlistFolder,
+          entityKey: name.toLowerCase(),
+          deletedAt: now,
+        );
+      }
       await txn.delete(
         _wishlistFolderItemsTable,
         where: 'folder_id = ?',
@@ -1497,6 +1803,31 @@ class AppDatabase {
       orderBy: 'name COLLATE NOCASE ASC',
     );
     final wishlistFolderItemRows = await db.query(_wishlistFolderItemsTable);
+    final tombstoneRows = await db.query(_syncTombstonesTable);
+
+    final deletedShelves = <String, int>{};
+    final deletedBookmarks = <String, int>{};
+    final deletedQuotes = <String, int>{};
+    final deletedWishlistFolders = <String, int>{};
+    final deletedWishlistItems = <String, int>{};
+    for (final row in tombstoneRows) {
+      final type = row['entity_type'] as String?;
+      final key = (row['entity_key'] as String?)?.trim();
+      final ts = (row['deleted_at'] as num?)?.toInt() ?? 0;
+      if (key == null || key.isEmpty || ts <= 0) continue;
+      switch (type) {
+        case _tombstoneShelf:
+          deletedShelves[key] = ts;
+        case _tombstoneBookmark:
+          deletedBookmarks[key] = ts;
+        case _tombstoneQuote:
+          deletedQuotes[key] = ts;
+        case _tombstoneWishlistFolder:
+          deletedWishlistFolders[key] = ts;
+        case _tombstoneWishlistItem:
+          deletedWishlistItems[key] = ts;
+      }
+    }
 
     final shelfNameById = <int, String>{};
     for (final row in shelfRows) {
@@ -1784,6 +2115,11 @@ class AppDatabase {
       quotes: quotes,
       wishlistItems: wishlistItems,
       wishlistFolders: wishlistFolders,
+      deletedShelves: deletedShelves,
+      deletedBookmarks: deletedBookmarks,
+      deletedQuotes: deletedQuotes,
+      deletedWishlistFolders: deletedWishlistFolders,
+      deletedWishlistItems: deletedWishlistItems,
       settings: settings,
     );
   }
@@ -1798,23 +2134,127 @@ class AppDatabase {
     var changed = false;
 
     await db.transaction((txn) async {
-      // 1. Garantir todas as prateleiras referenciadas pelo remoto.
+      // 0. Carregar e mesclar tombstones de exclusão (local + remoto).
+      final tombstoneRows = await txn.query(_syncTombstonesTable);
+      final tombstones = <String, Map<String, int>>{
+        _tombstoneShelf: <String, int>{},
+        _tombstoneBookmark: <String, int>{},
+        _tombstoneQuote: <String, int>{},
+        _tombstoneWishlistFolder: <String, int>{},
+        _tombstoneWishlistItem: <String, int>{},
+      };
+      for (final row in tombstoneRows) {
+        final type = row['entity_type'] as String?;
+        final key = (row['entity_key'] as String?)?.trim();
+        final ts = (row['deleted_at'] as num?)?.toInt() ?? 0;
+        if (type != null &&
+            key != null &&
+            key.isNotEmpty &&
+            ts > 0 &&
+            tombstones.containsKey(type)) {
+          tombstones[type]![key] = ts;
+        }
+      }
+
+      Future<void> mergeRemoteTombstones(
+        String type,
+        Map<String, int> incoming,
+      ) async {
+        final target = tombstones[type]!;
+        for (final entry in incoming.entries) {
+          final key = entry.key.trim();
+          final ts = entry.value;
+          if (key.isEmpty || ts <= 0) continue;
+          final current = target[key] ?? 0;
+          if (ts > current) {
+            target[key] = ts;
+            await _recordTombstone(
+              txn,
+              entityType: type,
+              entityKey: key,
+              deletedAt: ts,
+            );
+          }
+        }
+      }
+
+      await mergeRemoteTombstones(_tombstoneShelf, remote.deletedShelves);
+      await mergeRemoteTombstones(_tombstoneBookmark, remote.deletedBookmarks);
+      await mergeRemoteTombstones(_tombstoneQuote, remote.deletedQuotes);
+      await mergeRemoteTombstones(
+        _tombstoneWishlistFolder,
+        remote.deletedWishlistFolders,
+      );
+      await mergeRemoteTombstones(
+        _tombstoneWishlistItem,
+        remote.deletedWishlistItems,
+      );
+
+      bool isTombstoned(String type, String key, [int createdAt = 0]) {
+        final deletedAt = tombstones[type]?[key];
+        if (deletedAt == null) return false;
+        return createdAt <= 0 || deletedAt >= createdAt;
+      }
+
+      // 1. Aplicar exclusões e garantir prateleiras válidas referenciadas pelo remoto.
       final shelfRows = await txn.query(_shelvesTable);
       final shelfIdByLowerName = <String, int>{};
       for (final row in shelfRows) {
         final id = (row['id'] as num?)?.toInt();
         final name = (row['name'] as String?)?.trim();
-        if (id != null && name != null && name.isNotEmpty) {
-          shelfIdByLowerName[name.toLowerCase()] = id;
+        final createdAt = (row['created_at'] as num?)?.toInt() ?? 0;
+        if (id == null || name == null || name.isEmpty) continue;
+        final lower = name.toLowerCase();
+        if (isTombstoned(_tombstoneShelf, lower, createdAt)) {
+          await txn.delete(
+            _shelfBooksTable,
+            where: 'shelf_id = ?',
+            whereArgs: <Object?>[id],
+          );
+          await txn.delete(
+            _shelvesTable,
+            where: 'id = ?',
+            whereArgs: <Object?>[id],
+          );
+          changed = true;
+          continue;
         }
+        if (tombstones[_tombstoneShelf]!.containsKey(lower)) {
+          tombstones[_tombstoneShelf]!.remove(lower);
+          await _clearTombstone(
+            txn,
+            entityType: _tombstoneShelf,
+            entityKey: lower,
+          );
+        }
+        shelfIdByLowerName[lower] = id;
       }
 
-      Future<int?> ensureShelf(String rawName, {int? createdAt}) async {
+      Future<int?> ensureShelf(
+        String rawName, {
+        int? createdAt,
+        bool allowIfTombstoneAbsentOnly = false,
+      }) async {
         final trimmed = rawName.trim();
         if (trimmed.isEmpty) return null;
         final lower = trimmed.toLowerCase();
         final existingId = shelfIdByLowerName[lower];
         if (existingId != null) return existingId;
+        if (allowIfTombstoneAbsentOnly &&
+            tombstones[_tombstoneShelf]!.containsKey(lower)) {
+          return null;
+        }
+        if (isTombstoned(_tombstoneShelf, lower, createdAt ?? 0)) {
+          return null;
+        }
+        if (tombstones[_tombstoneShelf]!.containsKey(lower)) {
+          tombstones[_tombstoneShelf]!.remove(lower);
+          await _clearTombstone(
+            txn,
+            entityType: _tombstoneShelf,
+            entityKey: lower,
+          );
+        }
         final id = await txn.insert(
           _shelvesTable,
           <String, Object?>{
@@ -1832,7 +2272,7 @@ class AppDatabase {
       }
       for (final remoteBook in remote.books.values) {
         for (final shelfName in remoteBook.shelfNames) {
-          await ensureShelf(shelfName);
+          await ensureShelf(shelfName, allowIfTombstoneAbsentOnly: true);
         }
       }
 
@@ -2212,10 +2652,11 @@ class AppDatabase {
         }
       }
 
-      // 5. Mesclar marcadores sem duplicação.
+      // 5. Mesclar marcadores sem duplicação e respeitando tombstones.
       final existingBookmarkRows = await txn.query(_bookmarksTable);
       final existingBookmarkKeys = <String>{};
       for (final row in existingBookmarkRows) {
+        final id = (row['id'] as num?)?.toInt();
         final rawFp = (row['book_fingerprint'] as String?)?.trim();
         final path = row['book_path'] as String? ?? '';
         final fp = (rawFp != null && rawFp.isNotEmpty)
@@ -2224,10 +2665,25 @@ class AppDatabase {
         final page = (row['page_number'] as num?)?.toInt() ?? 1;
         final createdAt = (row['created_at'] as num?)?.toInt() ?? 0;
         final label = (row['label'] as String? ?? '').trim();
-        existingBookmarkKeys.add('$fp|$page|$createdAt|$label');
+        final key = '$fp|$page|$createdAt|$label';
+        if (id != null &&
+            fp.isNotEmpty &&
+            tombstones[_tombstoneBookmark]!.containsKey(key)) {
+          await txn.delete(
+            _bookmarksTable,
+            where: 'id = ?',
+            whereArgs: <Object?>[id],
+          );
+          changed = true;
+          continue;
+        }
+        existingBookmarkKeys.add(key);
       }
       for (final remoteBm in remote.bookmarks) {
         if (remoteBm.bookFingerprint.isEmpty) continue;
+        if (tombstones[_tombstoneBookmark]!.containsKey(remoteBm.dedupeKey)) {
+          continue;
+        }
         if (!existingBookmarkKeys.add(remoteBm.dedupeKey)) continue;
         final localPath =
             (booksByFp[remoteBm.bookFingerprint]?.firstOrNull?['path']
@@ -2247,10 +2703,11 @@ class AppDatabase {
         changed = true;
       }
 
-      // 6. Mesclar citações sem duplicação.
+      // 6. Mesclar citações sem duplicação e respeitando tombstones.
       final existingQuoteRows = await txn.query(_quotesTable);
       final existingQuoteKeys = <String>{};
       for (final row in existingQuoteRows) {
+        final id = (row['id'] as num?)?.toInt();
         final rawFp = (row['book_fingerprint'] as String?)?.trim();
         final path = row['book_path'] as String? ?? '';
         final fp = (rawFp != null && rawFp.isNotEmpty)
@@ -2259,11 +2716,26 @@ class AppDatabase {
         final page = (row['page_number'] as num?)?.toInt() ?? 1;
         final createdAt = (row['created_at'] as num?)?.toInt() ?? 0;
         final quoteText = (row['quote_text'] as String? ?? '').trim();
-        existingQuoteKeys.add('$fp|$page|$createdAt|$quoteText');
+        final key = '$fp|$page|$createdAt|$quoteText';
+        if (id != null &&
+            fp.isNotEmpty &&
+            tombstones[_tombstoneQuote]!.containsKey(key)) {
+          await txn.delete(
+            _quotesTable,
+            where: 'id = ?',
+            whereArgs: <Object?>[id],
+          );
+          changed = true;
+          continue;
+        }
+        existingQuoteKeys.add(key);
       }
       for (final remoteQuote in remote.quotes) {
         if (remoteQuote.bookFingerprint.isEmpty ||
             remoteQuote.quoteText.isEmpty) {
+          continue;
+        }
+        if (tombstones[_tombstoneQuote]!.containsKey(remoteQuote.dedupeKey)) {
           continue;
         }
         if (!existingQuoteKeys.add(remoteQuote.dedupeKey)) continue;
@@ -2287,23 +2759,65 @@ class AppDatabase {
         changed = true;
       }
 
-      // 7. Mesclar pastas e itens da lista de desejos sem duplicação.
+      // 7. Mesclar pastas e itens da lista de desejos respeitando tombstones.
       final existingWishlistFolderRows = await txn.query(_wishlistFoldersTable);
       final wishlistFolderIdByLowerName = <String, int>{};
       for (final row in existingWishlistFolderRows) {
         final id = (row['id'] as num?)?.toInt();
         final name = (row['name'] as String?)?.trim();
-        if (id != null && name != null && name.isNotEmpty) {
-          wishlistFolderIdByLowerName[name.toLowerCase()] = id;
+        final createdAt = (row['created_at'] as num?)?.toInt() ?? 0;
+        if (id == null || name == null || name.isEmpty) continue;
+        final lower = name.toLowerCase();
+        if (isTombstoned(_tombstoneWishlistFolder, lower, createdAt)) {
+          await txn.delete(
+            _wishlistFolderItemsTable,
+            where: 'folder_id = ?',
+            whereArgs: <Object?>[id],
+          );
+          await txn.delete(
+            _wishlistFoldersTable,
+            where: 'id = ?',
+            whereArgs: <Object?>[id],
+          );
+          changed = true;
+          continue;
         }
+        if (tombstones[_tombstoneWishlistFolder]!.containsKey(lower)) {
+          tombstones[_tombstoneWishlistFolder]!.remove(lower);
+          await _clearTombstone(
+            txn,
+            entityType: _tombstoneWishlistFolder,
+            entityKey: lower,
+          );
+        }
+        wishlistFolderIdByLowerName[lower] = id;
       }
 
-      Future<int?> ensureWishlistFolder(String rawName, {int? createdAt}) async {
+      Future<int?> ensureWishlistFolder(
+        String rawName, {
+        int? createdAt,
+        bool allowIfTombstoneAbsentOnly = false,
+      }) async {
         final trimmed = rawName.trim();
         if (trimmed.isEmpty) return null;
         final lower = trimmed.toLowerCase();
         final existingId = wishlistFolderIdByLowerName[lower];
         if (existingId != null) return existingId;
+        if (allowIfTombstoneAbsentOnly &&
+            tombstones[_tombstoneWishlistFolder]!.containsKey(lower)) {
+          return null;
+        }
+        if (isTombstoned(_tombstoneWishlistFolder, lower, createdAt ?? 0)) {
+          return null;
+        }
+        if (tombstones[_tombstoneWishlistFolder]!.containsKey(lower)) {
+          tombstones[_tombstoneWishlistFolder]!.remove(lower);
+          await _clearTombstone(
+            txn,
+            entityType: _tombstoneWishlistFolder,
+            entityKey: lower,
+          );
+        }
         final id = await txn.insert(
           _wishlistFoldersTable,
           <String, Object?>{
@@ -2326,9 +2840,32 @@ class AppDatabase {
         final id = (row['id'] as num?)?.toInt();
         final title = (row['title'] as String? ?? '').trim().toLowerCase();
         final author = (row['author'] as String? ?? '').trim().toLowerCase();
-        if (id != null && title.isNotEmpty) {
-          wishlistIdByNaturalKey['$title|$author'] = id;
+        final addedAt = (row['added_at'] as num?)?.toInt() ?? 0;
+        if (id == null || title.isEmpty) continue;
+        final key = '$title|$author';
+        if (isTombstoned(_tombstoneWishlistItem, key, addedAt)) {
+          await txn.delete(
+            _wishlistFolderItemsTable,
+            where: 'item_id = ?',
+            whereArgs: <Object?>[id],
+          );
+          await txn.delete(
+            _wishlistTable,
+            where: 'id = ?',
+            whereArgs: <Object?>[id],
+          );
+          changed = true;
+          continue;
         }
+        if (tombstones[_tombstoneWishlistItem]!.containsKey(key)) {
+          tombstones[_tombstoneWishlistItem]!.remove(key);
+          await _clearTombstone(
+            txn,
+            entityType: _tombstoneWishlistItem,
+            entityKey: key,
+          );
+        }
+        wishlistIdByNaturalKey[key] = id;
       }
 
       final existingFolderItemRows = await txn.query(_wishlistFolderItemsTable);
@@ -2341,6 +2878,21 @@ class AppDatabase {
         if (item.title.trim().isEmpty) continue;
         var itemId = wishlistIdByNaturalKey[item.naturalKey];
         if (itemId == null) {
+          if (isTombstoned(
+            _tombstoneWishlistItem,
+            item.naturalKey,
+            item.addedAt,
+          )) {
+            continue;
+          }
+          if (tombstones[_tombstoneWishlistItem]!.containsKey(item.naturalKey)) {
+            tombstones[_tombstoneWishlistItem]!.remove(item.naturalKey);
+            await _clearTombstone(
+              txn,
+              entityType: _tombstoneWishlistItem,
+              entityKey: item.naturalKey,
+            );
+          }
           itemId = await txn.insert(
             _wishlistTable,
             <String, Object?>{
@@ -2365,7 +2917,10 @@ class AppDatabase {
         }
 
         for (final folderName in item.folderNames) {
-          final folderId = await ensureWishlistFolder(folderName);
+          final folderId = await ensureWishlistFolder(
+            folderName,
+            allowIfTombstoneAbsentOnly: true,
+          );
           if (folderId == null) continue;
           final pairKey = '$folderId|$itemId';
           if (existingFolderItemPairs.add(pairKey)) {

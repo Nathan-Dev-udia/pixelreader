@@ -434,6 +434,11 @@ class CloudSyncData {
     this.quotes = const <CloudQuoteEntry>[],
     this.wishlistItems = const <CloudWishlistItemEntry>[],
     this.wishlistFolders = const <CloudWishlistFolderEntry>[],
+    this.deletedShelves = const <String, int>{},
+    this.deletedBookmarks = const <String, int>{},
+    this.deletedQuotes = const <String, int>{},
+    this.deletedWishlistFolders = const <String, int>{},
+    this.deletedWishlistItems = const <String, int>{},
     this.settings,
   });
 
@@ -447,6 +452,11 @@ class CloudSyncData {
   final List<CloudQuoteEntry> quotes;
   final List<CloudWishlistItemEntry> wishlistItems;
   final List<CloudWishlistFolderEntry> wishlistFolders;
+  final Map<String, int> deletedShelves;
+  final Map<String, int> deletedBookmarks;
+  final Map<String, int> deletedQuotes;
+  final Map<String, int> deletedWishlistFolders;
+  final Map<String, int> deletedWishlistItems;
   final CloudSettingsPayload? settings;
 
   bool get isEmpty =>
@@ -456,6 +466,11 @@ class CloudSyncData {
       quotes.isEmpty &&
       wishlistItems.isEmpty &&
       wishlistFolders.isEmpty &&
+      deletedShelves.isEmpty &&
+      deletedBookmarks.isEmpty &&
+      deletedQuotes.isEmpty &&
+      deletedWishlistFolders.isEmpty &&
+      deletedWishlistItems.isEmpty &&
       settings == null;
 
   CloudSyncData copyWith({
@@ -467,6 +482,11 @@ class CloudSyncData {
     List<CloudQuoteEntry>? quotes,
     List<CloudWishlistItemEntry>? wishlistItems,
     List<CloudWishlistFolderEntry>? wishlistFolders,
+    Map<String, int>? deletedShelves,
+    Map<String, int>? deletedBookmarks,
+    Map<String, int>? deletedQuotes,
+    Map<String, int>? deletedWishlistFolders,
+    Map<String, int>? deletedWishlistItems,
     CloudSettingsPayload? settings,
   }) {
     return CloudSyncData(
@@ -478,6 +498,12 @@ class CloudSyncData {
       quotes: quotes ?? this.quotes,
       wishlistItems: wishlistItems ?? this.wishlistItems,
       wishlistFolders: wishlistFolders ?? this.wishlistFolders,
+      deletedShelves: deletedShelves ?? this.deletedShelves,
+      deletedBookmarks: deletedBookmarks ?? this.deletedBookmarks,
+      deletedQuotes: deletedQuotes ?? this.deletedQuotes,
+      deletedWishlistFolders:
+          deletedWishlistFolders ?? this.deletedWishlistFolders,
+      deletedWishlistItems: deletedWishlistItems ?? this.deletedWishlistItems,
       settings: settings ?? this.settings,
     );
   }
@@ -497,6 +523,7 @@ class CloudSyncData {
       'schemaVersion': schemaVersion,
       'updatedAt': updatedAt,
       'shelves': shelves.map((s) => s.toJson()).toList(growable: false),
+      if (deletedShelves.isNotEmpty) 'deletedShelves': deletedShelves,
     };
   }
 
@@ -506,6 +533,8 @@ class CloudSyncData {
       'updatedAt': updatedAt,
       'bookmarks': bookmarks.map((b) => b.toJson()).toList(growable: false),
       'quotes': quotes.map((q) => q.toJson()).toList(growable: false),
+      if (deletedBookmarks.isNotEmpty) 'deletedBookmarks': deletedBookmarks,
+      if (deletedQuotes.isNotEmpty) 'deletedQuotes': deletedQuotes,
     };
   }
 
@@ -517,6 +546,10 @@ class CloudSyncData {
           wishlistItems.map((i) => i.toJson()).toList(growable: false),
       'wishlistFolders':
           wishlistFolders.map((f) => f.toJson()).toList(growable: false),
+      if (deletedWishlistFolders.isNotEmpty)
+        'deletedWishlistFolders': deletedWishlistFolders,
+      if (deletedWishlistItems.isNotEmpty)
+        'deletedWishlistItems': deletedWishlistItems,
       if (settings != null) 'settings': settings!.toJson(),
     };
   }
@@ -535,6 +568,13 @@ class CloudSyncData {
           wishlistItems.map((i) => i.toJson()).toList(growable: false),
       'wishlistFolders':
           wishlistFolders.map((f) => f.toJson()).toList(growable: false),
+      if (deletedShelves.isNotEmpty) 'deletedShelves': deletedShelves,
+      if (deletedBookmarks.isNotEmpty) 'deletedBookmarks': deletedBookmarks,
+      if (deletedQuotes.isNotEmpty) 'deletedQuotes': deletedQuotes,
+      if (deletedWishlistFolders.isNotEmpty)
+        'deletedWishlistFolders': deletedWishlistFolders,
+      if (deletedWishlistItems.isNotEmpty)
+        'deletedWishlistItems': deletedWishlistItems,
       if (settings != null) 'settings': settings!.toJson(),
     };
   }
@@ -690,7 +730,29 @@ class CloudSyncData {
       quotes: quotes,
       wishlistItems: wishlistItems,
       wishlistFolders: wishlistFolders,
+      deletedShelves: _parseTombstones(shelvesDoc?['deletedShelves']),
+      deletedBookmarks: _parseTombstones(annotationsDoc?['deletedBookmarks']),
+      deletedQuotes: _parseTombstones(annotationsDoc?['deletedQuotes']),
+      deletedWishlistFolders: _parseTombstones(
+        wishlistAndSettingsDoc?['deletedWishlistFolders'],
+      ),
+      deletedWishlistItems: _parseTombstones(
+        wishlistAndSettingsDoc?['deletedWishlistItems'],
+      ),
       settings: settings,
     );
+  }
+
+  static Map<String, int> _parseTombstones(dynamic raw) {
+    if (raw is! Map) return const <String, int>{};
+    final result = <String, int>{};
+    for (final entry in raw.entries) {
+      final key = entry.key.toString().trim();
+      final ts = (entry.value as num?)?.toInt() ?? 0;
+      if (key.isNotEmpty && ts > 0) {
+        result[key] = ts;
+      }
+    }
+    return result;
   }
 }

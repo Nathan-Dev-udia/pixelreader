@@ -88,7 +88,14 @@ class _FakeSyncDatabase implements AppDatabase {
   CloudSyncData localSnapshot = const CloudSyncData();
   CloudSyncData? lastMergedRemote;
   bool mergeReturnsChanged = false;
+  int resetForAccountSwitchCount = 0;
   List<Book> books = const <Book>[];
+
+  @override
+  Future<void> resetCloudSyncedDataForAccountSwitch() async {
+    resetForAccountSwitchCount++;
+    localSnapshot = const CloudSyncData();
+  }
 
   @override
   Future<CloudSyncData> exportCloudSyncData({
@@ -202,6 +209,11 @@ void main() {
             folderNames: <String>['Ler em 2027'],
           ),
         ],
+        deletedShelves: <String, int>{'antiga': 1699900000000},
+        deletedBookmarks: <String, int>{'fp_dune|10|1699100000000|Velho': 1699910000000},
+        deletedQuotes: <String, int>{'fp_dune|11|1699200000000|Apagada': 1699920000000},
+        deletedWishlistFolders: <String, int>{'pasta antiga': 1699930000000},
+        deletedWishlistItems: <String, int>{'livro antigo|autor': 1699940000000},
         settings: CloudSettingsPayload(
           appThemeStyle: AppThemeStyle.dark,
           readingTheme: ReadingTheme.sepia,
@@ -242,6 +254,23 @@ void main() {
       expect(restored.quotes.single.color, 'blue');
       expect(restored.wishlistFolders.single.name, 'Ler em 2027');
       expect(restored.wishlistItems.single.folderNames, <String>['Ler em 2027']);
+      expect(restored.deletedShelves, <String, int>{'antiga': 1699900000000});
+      expect(
+        restored.deletedBookmarks,
+        <String, int>{'fp_dune|10|1699100000000|Velho': 1699910000000},
+      );
+      expect(
+        restored.deletedQuotes,
+        <String, int>{'fp_dune|11|1699200000000|Apagada': 1699920000000},
+      );
+      expect(
+        restored.deletedWishlistFolders,
+        <String, int>{'pasta antiga': 1699930000000},
+      );
+      expect(
+        restored.deletedWishlistItems,
+        <String, int>{'livro antigo|autor': 1699940000000},
+      );
       expect(restored.settings?.appThemeStyle, AppThemeStyle.dark);
       expect(restored.settings?.ttsEngine, 'edge');
       expect(restored.settings?.typography.fontSize, 20.0);
@@ -398,6 +427,87 @@ void main() {
       expect(ok, isTrue);
       expect(syncService.hasPendingPush, isFalse);
       expect(syncService.lastError, isNull);
+
+      syncService.dispose();
+      fakeBackend.dispose();
+    });
+
+    test('asks before switching accounts and resets local synced data on replace', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'cloud_last_synced_uid': 'uid-old',
+      });
+      final settingsService = await SettingsService.create();
+      final settingsController = SettingsController(settingsService);
+      final fakeDb = _FakeSyncDatabase()
+        ..localSnapshot = const CloudSyncData(
+          books: <String, CloudBookEntry>{
+            'fp_old': CloudBookEntry(
+              fingerprint: 'fp_old',
+              title: 'Livro da Conta Antiga',
+              updatedAt: 100,
+            ),
+          },
+        );
+      final fakeBackend = _FakeCloudBackend(
+        remoteData: const CloudSyncData(
+          books: <String, CloudBookEntry>{
+            'fp_new': CloudBookEntry(
+              fingerprint: 'fp_new',
+              title: 'Livro da Conta Nova',
+              updatedAt: 200,
+            ),
+          },
+        ),
+      );
+      final libraryController = LibraryController(
+        settings: settingsController,
+        database: fakeDb,
+      );
+      final syncService = FirebaseSyncService.forTesting(
+        database: fakeDb,
+        backend: fakeBackend,
+        libraryController: libraryController,
+        settingsController: settingsController,
+      );
+
+      String? promptedLabel;
+      final cancelled = await syncService.signInWithGoogle(
+        onAccountSwitchConfirm: (label) async {
+          promptedLabel = label;
+          return AccountSwitchChoice.cancel;
+        },
+      );
+      expect(cancelled, isFalse);
+      expect(promptedLabel, 'leitor@pixelreader.app');
+      expect(syncService.isSignedIn, isFalse);
+      expect(fakeDb.resetForAccountSwitchCount, 0);
+      expect(fakeBackend.saveCount, 0);
+      expect(settingsController.lastSyncedUid, 'uid-old');
+
+      final replaced = await syncService.signInWithGoogle(
+        onAccountSwitchConfirm: (_) async =>
+            AccountSwitchChoice.replaceLocalWithCloud,
+      );
+      expect(replaced, isTrue);
+      expect(syncService.isSignedIn, isTrue);
+      expect(fakeDb.resetForAccountSwitchCount, 1);
+      expect(settingsController.lastSyncedUid, 'uid-123');
+      expect(
+        fakeBackend.lastSavedData?.books.containsKey('fp_old'),
+        isFalse,
+      );
+
+      // Re-autenticar na mesma conta não deve pedir confirmação de troca.
+      await syncService.signOut();
+      var promptedAgain = false;
+      final sameAccountOk = await syncService.signInWithGoogle(
+        onAccountSwitchConfirm: (_) async {
+          promptedAgain = true;
+          return AccountSwitchChoice.cancel;
+        },
+      );
+      expect(sameAccountOk, isTrue);
+      expect(promptedAgain, isFalse);
 
       syncService.dispose();
       fakeBackend.dispose();

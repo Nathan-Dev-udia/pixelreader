@@ -6,6 +6,7 @@ import '../../core/services/app_update_service.dart';
 import '../../core/services/firebase_sync_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/book.dart';
+import '../auth/cloud_login_screen.dart';
 import '../folders/folders_screen.dart';
 import '../update/app_update_dialog.dart';
 
@@ -497,7 +498,10 @@ class _CloudSyncCard extends StatelessWidget {
       libraryController: libraryController,
       settingsController: settingsController,
     );
-    final ok = await syncService.signInWithGoogle();
+    final ok = await syncService.signInWithGoogle(
+      onAccountSwitchConfirm: (label) =>
+          showAccountSwitchDialog(context, label),
+    );
     if (!context.mounted) return;
     if (ok) {
       ScaffoldMessenger.of(context).showSnackBar(

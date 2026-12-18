@@ -23,7 +23,8 @@ class SettingsController extends ChangeNotifier {
         _ttsPitch = _service.getTtsPitch(),
         _ttsVoiceName = _service.getTtsVoiceName(),
         _ttsEngine = _service.getTtsEngine(),
-        _hasSkippedCloudLogin = _service.getSkippedCloudLogin();
+        _hasSkippedCloudLogin = _service.getSkippedCloudLogin(),
+        _lastSyncedUid = _service.getLastSyncedUid();
 
   final SettingsService _service;
   final FirebaseSyncService _cloudSync;
@@ -39,6 +40,7 @@ class SettingsController extends ChangeNotifier {
   String? _ttsVoiceName;
   String _ttsEngine;
   bool _hasSkippedCloudLogin;
+  String? _lastSyncedUid;
 
   List<String> get watchedFolders => List<String>.unmodifiable(_watchedFolders);
   bool get scanAllStorage => false;
@@ -57,6 +59,7 @@ class SettingsController extends ChangeNotifier {
   String? get ttsVoiceName => _ttsVoiceName;
   String get ttsEngine => _ttsEngine;
   bool get hasSkippedCloudLogin => _hasSkippedCloudLogin;
+  String? get lastSyncedUid => _lastSyncedUid;
 
   bool get hasSourcesConfigured => _watchedFolders.isNotEmpty;
 
@@ -64,6 +67,15 @@ class SettingsController extends ChangeNotifier {
     if (_hasSkippedCloudLogin == value) return;
     _hasSkippedCloudLogin = value;
     await _service.setSkippedCloudLogin(value);
+    notifyListeners();
+  }
+
+  Future<void> setLastSyncedUid(String? uid) async {
+    final normalized = uid?.trim();
+    final target = (normalized == null || normalized.isEmpty) ? null : normalized;
+    if (_lastSyncedUid == target) return;
+    _lastSyncedUid = target;
+    await _service.setLastSyncedUid(target);
     notifyListeners();
   }
 
