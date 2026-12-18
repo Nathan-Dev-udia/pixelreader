@@ -23,6 +23,7 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
     companion object {
         private const val UPDATER_CHANNEL = "com.ondapixel.pixelreader/updater"
+        private const val PLAY_UPDATE_EVENTS_CHANNEL = "com.ondapixel.pixelreader/play_update_events"
         private const val TTS_CHANNEL = "com.ondapixel.pixelreader/tts"
         private const val TTS_EVENTS_CHANNEL = "com.ondapixel.pixelreader/tts_events"
         private const val VOLUME_KEYS_CHANNEL = "com.ondapixel.pixelreader/volume_keys"
@@ -40,6 +41,7 @@ class MainActivity : FlutterActivity() {
     private var pendingInstallResult: MethodChannel.Result? = null
     private var pendingInstallApkPath: String? = null
     private var pendingSafPickResult: MethodChannel.Result? = null
+    private lateinit var playUpdateHelper: PlayInAppUpdateHelper
     @Volatile
     private var openFileEventSink: EventChannel.EventSink? = null
     @Volatile
@@ -62,11 +64,30 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        if (!::playUpdateHelper.isInitialized) {
+            playUpdateHelper = PlayInAppUpdateHelper(this, mainHandler)
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATER_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "isSelfUpdateEnabled" -> {
                         result.success(BuildConfig.ENABLE_SELF_UPDATE)
+                    }
+                    "isPlayInAppUpdateEnabled" -> {
+                        result.success(BuildConfig.ENABLE_PLAY_IN_APP_UPDATE)
+                    }
+                    "checkPlayUpdate" -> {
+                        playUpdateHelper.checkForUpdate(result)
+                    }
+                    "startPlayUpdate" -> {
+                        val immediate = call.argument<Boolean>("immediate") ?: false
+                        playUpdateHelper.startUpdate(immediate, result)
+                    }
+                    "completePlayUpdate" -> {
+                        playUpdateHelper.completeUpdate(result)
+                    }
+                    "openPlayStore" -> {
+                        playUpdateHelper.openPlayStore(result)
                     }
                     "installApk" -> {
                         if (!BuildConfig.ENABLE_SELF_UPDATE) {
@@ -87,6 +108,17 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, PLAY_UPDATE_EVENTS_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    playUpdateHelper.setEventSink(events)
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    playUpdateHelper.setEventSink(null)
+                }
+            })
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TTS_CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -493,6 +525,13 @@ class MainActivity : FlutterActivity() {
             return
         }
 
+        if (requestCode == PlayInAppUpdateHelper.REQ_PLAY_IN_APP_UPDATE) {
+            if (::playUpdateHelper.isInitialized) {
+                playUpdateHelper.handleActivityResult(resultCode)
+            }
+            return
+        }
+
         if (requestCode != REQ_INSTALL_PERMISSION) return
 
         val pendingResult = pendingInstallResult ?: return
@@ -645,6 +684,9 @@ class MainActivity : FlutterActivity() {
         openFileEventSink = null
         TtsPlaybackService.eventSink = null
         pendingSafPickResult = null
+        if (::playUpdateHelper.isInitialized) {
+            playUpdateHelper.dispose()
+        }
         executor.shutdown()
         safExecutor.shutdown()
         super.onDestroy()

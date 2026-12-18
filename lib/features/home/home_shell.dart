@@ -22,7 +22,7 @@ import '../wishlist/wishlist_screen.dart';
 import 'reading_now_screen.dart';
 
 /// Estrutura principal de navegação em 4 abas:
-/// Início, Biblioteca, Quero ler (Lista de desejos) e Ajustes.
+/// Início, Biblioteca, Quero ler (Lista de desejos) e Perfil.
 class HomeShell extends StatefulWidget {
   const HomeShell({
     super.key,
@@ -43,6 +43,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   String? _lastSavedTtsBookPath;
   int _lastSavedTtsPage = -1;
   StreamSubscription<ExternalOpenFileRequest>? _externalFileSub;
+  StreamSubscription<String>? _playUpdateEventsSub;
+  bool _playDownloadedPromptVisible = false;
 
   @override
   void initState() {
@@ -55,6 +57,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           .listen((req) {
             unawaited(_openExternalBook(req));
           });
+      if (AppUpdateService.isPlayInAppUpdateEnabled) {
+        _playUpdateEventsSub = _updateService.onPlayUpdateEvents.listen((event) {
+          if (event == 'downloaded' && mounted) {
+            _showPlayUpdateDownloadedSnackBar();
+          }
+        });
+      }
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkAppUpdatesOnStartup();
@@ -67,6 +76,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     unawaited(_externalFileSub?.cancel());
+    unawaited(_playUpdateEventsSub?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     TtsService.instance.removeListener(_onGlobalTtsChanged);
     super.dispose();
@@ -138,6 +148,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           ),
         );
       }
+      if (!kDebugMode &&
+          !kIsWeb &&
+          Platform.isAndroid &&
+          AppUpdateService.isPlayInAppUpdateEnabled) {
+        unawaited(_checkPlayStoreUpdatesSilently(startIfAvailable: false));
+      }
     }
   }
 
@@ -172,10 +188,59 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     );
   }
 
+  void _showPlayUpdateDownloadedSnackBar() {
+    if (!mounted || _playDownloadedPromptVisible) return;
+    _playDownloadedPromptVisible = true;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(days: 1),
+        content: const Text('Atualização baixada e pronta para instalar.'),
+        action: SnackBarAction(
+          label: 'Reiniciar',
+          onPressed: () {
+            unawaited(_updateService.completePlayStoreUpdate());
+          },
+        ),
+      ),
+    ).closed.whenComplete(() {
+      _playDownloadedPromptVisible = false;
+    });
+  }
+
+  Future<void> _checkPlayStoreUpdatesSilently({
+    required bool startIfAvailable,
+  }) async {
+    try {
+      final info = await _updateService.checkPlayStoreUpdate();
+      if (!mounted) return;
+      switch (info.status) {
+        case PlayUpdateCheckStatus.downloaded:
+          _showPlayUpdateDownloadedSnackBar();
+        case PlayUpdateCheckStatus.inProgress:
+          await _updateService.startPlayStoreUpdate(immediate: true);
+        case PlayUpdateCheckStatus.updateAvailable:
+          if (startIfAvailable) {
+            await _updateService.startPlayStoreUpdate();
+          }
+        case PlayUpdateCheckStatus.disabled:
+        case PlayUpdateCheckStatus.upToDate:
+        case PlayUpdateCheckStatus.notOwned:
+        case PlayUpdateCheckStatus.error:
+          break;
+      }
+    } catch (_) {
+      // Verificação silenciosa em segundo plano.
+    }
+  }
+
   Future<void> _checkAppUpdatesOnStartup() async {
-    if (kDebugMode) return;
+    if (kDebugMode || kIsWeb || !Platform.isAndroid || !mounted) return;
+    if (AppUpdateService.isPlayInAppUpdateEnabled) {
+      await _checkPlayStoreUpdatesSilently(startIfAvailable: true);
+      return;
+    }
     if (!AppUpdateService.isSelfUpdateEnabled) return;
-    if (kIsWeb || !Platform.isAndroid || !mounted) return;
     try {
       final whatsNew = await _updateService.consumeWhatsNewIfUpdated();
       if (!mounted) return;
@@ -264,9 +329,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             label: 'Quero ler',
           ),
           NavigationDestination(
-            icon: Icon(Icons.tune_outlined),
-            selectedIcon: Icon(Icons.tune_rounded),
-            label: 'Ajustes',
+            icon: Icon(Icons.person_outline_rounded),
+            selectedIcon: Icon(Icons.person_rounded),
+            label: 'Perfil',
           ),
         ],
       ),

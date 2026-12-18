@@ -44,10 +44,12 @@ android {
         create("play") {
             dimension = "distribution"
             buildConfigField("boolean", "ENABLE_SELF_UPDATE", "false")
+            buildConfigField("boolean", "ENABLE_PLAY_IN_APP_UPDATE", "true")
         }
         create("github") {
             dimension = "distribution"
             buildConfigField("boolean", "ENABLE_SELF_UPDATE", "true")
+            buildConfigField("boolean", "ENABLE_PLAY_IN_APP_UPDATE", "false")
         }
     }
 
@@ -103,4 +105,5 @@ kotlin {
 
 dependencies {
     implementation("androidx.media:media:1.7.0")
+    implementation("com.google.android.play:app-update:2.1.0")
 }

@@ -10,7 +10,7 @@ import '../auth/cloud_login_screen.dart';
 import '../folders/folders_screen.dart';
 import '../update/app_update_dialog.dart';
 
-/// Tela de ajustes visuais e manutenção do aplicativo.
+/// Tela de perfil, ajustes visuais e manutenção do aplicativo.
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
     super.key,
@@ -128,7 +128,7 @@ class SettingsScreen extends StatelessWidget {
       builder: (context, _) {
         final hiddenBooks = libraryController.hiddenBooks;
         return Scaffold(
-          appBar: AppBar(title: const Text('Ajustes')),
+          appBar: AppBar(title: const Text('Perfil')),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: <Widget>[
@@ -377,6 +377,71 @@ class _AboutAndUpdateCardState extends State<_AboutAndUpdateCard> {
     if (_checking) return;
     setState(() => _checking = true);
     try {
+      if (AppUpdateService.isPlayInAppUpdateEnabled) {
+        final info = await _updateService.checkPlayStoreUpdate();
+        if (!mounted) return;
+        final messenger = ScaffoldMessenger.of(context);
+        switch (info.status) {
+          case PlayUpdateCheckStatus.downloaded:
+            messenger.showSnackBar(
+              SnackBar(
+                content: const Text(
+                  'Atualização baixada e pronta para instalar.',
+                ),
+                action: SnackBarAction(
+                  label: 'Reiniciar',
+                  onPressed: () {
+                    _updateService.completePlayStoreUpdate();
+                  },
+                ),
+              ),
+            );
+          case PlayUpdateCheckStatus.updateAvailable:
+          case PlayUpdateCheckStatus.inProgress:
+            await _updateService.startPlayStoreUpdate(
+              immediate: info.status == PlayUpdateCheckStatus.inProgress,
+            );
+          case PlayUpdateCheckStatus.upToDate:
+            messenger.showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Você já está na versão mais recente da Google Play.',
+                ),
+              ),
+            );
+          case PlayUpdateCheckStatus.notOwned:
+            messenger.showSnackBar(
+              SnackBar(
+                content: const Text(
+                  'Atualização automática disponível apenas em versões instaladas pela Google Play.',
+                ),
+                action: SnackBarAction(
+                  label: 'Abrir Play Store',
+                  onPressed: () {
+                    _updateService.openPlayStorePage();
+                  },
+                ),
+              ),
+            );
+          case PlayUpdateCheckStatus.error:
+          case PlayUpdateCheckStatus.disabled:
+            messenger.showSnackBar(
+              SnackBar(
+                content: const Text(
+                  'Não foi possível verificar atualizações na Google Play agora.',
+                ),
+                action: SnackBarAction(
+                  label: 'Abrir Play Store',
+                  onPressed: () {
+                    _updateService.openPlayStorePage();
+                  },
+                ),
+              ),
+            );
+        }
+        return;
+      }
+
       final info = await _updateService.checkForUpdate();
       if (!mounted) return;
       if (info.hasUpdate) {
@@ -440,7 +505,8 @@ class _AboutAndUpdateCardState extends State<_AboutAndUpdateCard> {
               );
             },
           ),
-          if (AppUpdateService.isSelfUpdateEnabled) ...<Widget>[
+          if (AppUpdateService.isSelfUpdateEnabled ||
+              AppUpdateService.isPlayInAppUpdateEnabled) ...<Widget>[
             const Divider(height: 1),
             ListTile(
               leading: Icon(
@@ -448,8 +514,10 @@ class _AboutAndUpdateCardState extends State<_AboutAndUpdateCard> {
                 color: colorScheme.primary,
               ),
               title: const Text('Verificar atualizações'),
-              subtitle: const Text(
-                'Busca novas versões publicadas no GitHub Releases.',
+              subtitle: Text(
+                AppUpdateService.isPlayInAppUpdateEnabled
+                    ? 'Verifica novas versões disponíveis na Google Play Store.'
+                    : 'Busca novas versões publicadas no GitHub Releases.',
               ),
               trailing: _checking
                   ? const SizedBox(

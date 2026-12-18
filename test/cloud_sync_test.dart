@@ -11,6 +11,7 @@ import 'package:pixelreader/core/database/app_database.dart';
 import 'package:pixelreader/core/services/firebase_sync_service.dart';
 import 'package:pixelreader/core/services/settings_service.dart';
 import 'package:pixelreader/core/theme/app_theme.dart';
+import 'package:pixelreader/features/auth/cloud_login_screen.dart';
 import 'package:pixelreader/models/book.dart';
 import 'package:pixelreader/models/cloud_sync_payload.dart';
 import 'package:pixelreader/models/reader_typography.dart';
@@ -543,6 +544,7 @@ void main() {
         );
 
         expect(find.text('Entrar com Google'), findsOneWidget);
+        expect(find.byType(GmailLogoIcon), findsOneWidget);
         expect(find.text('Continuar sem entrar'), findsOneWidget);
         expect(
           find.textContaining('Retrospectiva anual'),
@@ -551,13 +553,13 @@ void main() {
 
         final skipFinder = find.text('Continuar sem entrar');
         await tester.ensureVisible(skipFinder);
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 350));
         await tester.tap(skipFinder);
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 350));
 
         expect(find.text('Continuar sem conta?'), findsOneWidget);
         expect(
-          find.textContaining('aba Ajustes'),
+          find.textContaining('aba Perfil'),
           findsOneWidget,
         );
 
@@ -566,7 +568,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
 
         expect(settingsController.hasSkippedCloudLogin, isTrue);
-        expect(find.text('Ajustes'), findsOneWidget);
+        expect(find.text('Perfil'), findsOneWidget);
         expect(find.text('Continuar sem entrar'), findsNothing);
 
         syncService.dispose();
@@ -603,13 +605,13 @@ void main() {
 
         final signInFinder = find.text('Entrar com Google');
         await tester.ensureVisible(signInFinder);
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 350));
         await tester.tap(signInFinder);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
         expect(syncService.isSignedIn, isTrue);
-        expect(find.text('Ajustes'), findsOneWidget);
+        expect(find.text('Perfil'), findsOneWidget);
         expect(find.text('Continuar sem entrar'), findsNothing);
 
         syncService.dispose();

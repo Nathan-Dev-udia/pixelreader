@@ -353,7 +353,7 @@ void main() {
     expect(find.text('Início'), findsOneWidget);
     expect(find.text('Biblioteca'), findsOneWidget);
     expect(find.text('Quero ler'), findsOneWidget);
-    expect(find.text('Ajustes'), findsOneWidget);
+    expect(find.text('Perfil'), findsOneWidget);
 
     await tester.tap(find.text('Biblioteca'));
     await tester.pump();
@@ -365,7 +365,7 @@ void main() {
     expect(find.text('Lista de desejos'), findsOneWidget);
     expect(find.text('Pastas'), findsOneWidget);
 
-    await tester.tap(find.text('Ajustes'));
+    await tester.tap(find.text('Perfil'));
     await tester.pump();
     expect(find.text('Pastas de leitura'), findsOneWidget);
     expect(find.text('Aparência da interface'), findsOneWidget);
@@ -1460,6 +1460,71 @@ void main() {
       expect(AppUpdateService.isSelfUpdateEnabledForFlavor('play'), isFalse);
       expect(AppUpdateService.isSelfUpdateEnabledForFlavor('github'), isTrue);
       expect(AppUpdateService.isSelfUpdateEnabledForFlavor(null), isFalse);
+    });
+
+    test('isPlayInAppUpdateEnabledForFlavor isolates Play updates to play flavor', () {
+      expect(AppUpdateService.isPlayInAppUpdateEnabledForFlavor('play'), isTrue);
+      expect(
+        AppUpdateService.isPlayInAppUpdateEnabledForFlavor('github'),
+        isFalse,
+      );
+      expect(AppUpdateService.isPlayInAppUpdateEnabledForFlavor(null), isFalse);
+    });
+
+    test('PlayUpdateInfo.fromChannelMap parses all statuses', () {
+      final available = PlayUpdateInfo.fromChannelMap(<Object?, Object?>{
+        'status': 'update_available',
+        'availableVersionCode': 42,
+        'flexibleAllowed': true,
+        'immediateAllowed': false,
+      });
+      expect(available.status, PlayUpdateCheckStatus.updateAvailable);
+      expect(available.availableVersionCode, 42);
+      expect(available.flexibleAllowed, isTrue);
+      expect(available.immediateAllowed, isFalse);
+
+      expect(
+        PlayUpdateInfo.fromChannelMap(<Object?, Object?>{
+          'status': 'downloaded',
+        }).status,
+        PlayUpdateCheckStatus.downloaded,
+      );
+      expect(
+        PlayUpdateInfo.fromChannelMap(<Object?, Object?>{
+          'status': 'in_progress',
+        }).status,
+        PlayUpdateCheckStatus.inProgress,
+      );
+      expect(
+        PlayUpdateInfo.fromChannelMap(<Object?, Object?>{
+          'status': 'up_to_date',
+        }).status,
+        PlayUpdateCheckStatus.upToDate,
+      );
+      expect(
+        PlayUpdateInfo.fromChannelMap(<Object?, Object?>{
+          'status': 'not_owned',
+          'message': 'not owned',
+        }).status,
+        PlayUpdateCheckStatus.notOwned,
+      );
+      expect(
+        PlayUpdateInfo.fromChannelMap(<Object?, Object?>{
+          'status': 'disabled',
+        }).status,
+        PlayUpdateCheckStatus.disabled,
+      );
+      expect(
+        PlayUpdateInfo.fromChannelMap(<Object?, Object?>{
+          'status': 'error',
+          'message': 'boom',
+        }).errorMessage,
+        'boom',
+      );
+      expect(
+        PlayUpdateInfo.fromChannelMap(null).status,
+        PlayUpdateCheckStatus.error,
+      );
     });
 
     test('parseBuildNumberFromTag extracts numeric CI build number', () {

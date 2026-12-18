@@ -173,7 +173,7 @@ class _LibraryScreenState extends State<LibraryScreen>
                   leading: const Icon(Icons.visibility_off_outlined),
                   title: const Text('Ocultar da biblioteca'),
                   subtitle: const Text(
-                    'Mantém o arquivo no aparelho; restaurável em Ajustes',
+                    'Mantém o arquivo no aparelho; restaurável em Perfil',
                   ),
                   onTap: () => Navigator.of(context).pop('hide'),
                 ),

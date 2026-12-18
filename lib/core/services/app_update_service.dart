@@ -40,6 +40,62 @@ class AppUpdateInfo {
   final bool hasUpdate;
 }
 
+/// Status retornado pela API Google Play In-App Updates.
+enum PlayUpdateCheckStatus {
+  disabled,
+  upToDate,
+  updateAvailable,
+  downloaded,
+  inProgress,
+  notOwned,
+  error,
+}
+
+/// Resultado de verificação de atualização na Google Play Store.
+@immutable
+class PlayUpdateInfo {
+  const PlayUpdateInfo({
+    required this.status,
+    this.availableVersionCode,
+    this.flexibleAllowed = false,
+    this.immediateAllowed = false,
+    this.errorMessage,
+  });
+
+  final PlayUpdateCheckStatus status;
+  final int? availableVersionCode;
+  final bool flexibleAllowed;
+  final bool immediateAllowed;
+  final String? errorMessage;
+
+  factory PlayUpdateInfo.fromChannelMap(Map<Object?, Object?>? map) {
+    if (map == null) {
+      return const PlayUpdateInfo(status: PlayUpdateCheckStatus.error);
+    }
+    final rawStatus = map['status'] as String?;
+    final status = switch (rawStatus) {
+      'disabled' => PlayUpdateCheckStatus.disabled,
+      'up_to_date' => PlayUpdateCheckStatus.upToDate,
+      'update_available' => PlayUpdateCheckStatus.updateAvailable,
+      'downloaded' => PlayUpdateCheckStatus.downloaded,
+      'in_progress' => PlayUpdateCheckStatus.inProgress,
+      'not_owned' => PlayUpdateCheckStatus.notOwned,
+      _ => PlayUpdateCheckStatus.error,
+    };
+    final rawVersionCode = map['availableVersionCode'];
+    final availableVersionCode = rawVersionCode is int
+        ? rawVersionCode
+        : (rawVersionCode is num ? rawVersionCode.toInt() : null);
+    return PlayUpdateInfo(
+      status: status,
+      availableVersionCode: availableVersionCode,
+      flexibleAllowed: map['flexibleAllowed'] == true,
+      immediateAllowed: map['immediateAllowed'] == true,
+      errorMessage: map['message'] as String?,
+    );
+  }
+}
+
 /// Notas exibidas na tela de "Novidades" após uma atualização instalada.
 @immutable
 class WhatsNewInfo {
@@ -78,6 +134,9 @@ class AppUpdateService {
   static const MethodChannel _defaultChannel = MethodChannel(
     'com.ondapixel.pixelreader/updater',
   );
+  static const EventChannel _playUpdateEventsChannel = EventChannel(
+    'com.ondapixel.pixelreader/play_update_events',
+  );
 
   static bool isSelfUpdateEnabledForFlavor(String? flavor) {
     if (flavor == 'github') return true;
@@ -86,6 +145,73 @@ class AppUpdateService {
   }
 
   static bool get isSelfUpdateEnabled => isSelfUpdateEnabledForFlavor(appFlavor);
+
+  static bool isPlayInAppUpdateEnabledForFlavor(String? flavor) {
+    if (flavor == 'play') return true;
+    if (flavor == 'github') return false;
+    return const bool.fromEnvironment(
+      'ENABLE_PLAY_IN_APP_UPDATE',
+      defaultValue: false,
+    );
+  }
+
+  static bool get isPlayInAppUpdateEnabled =>
+      isPlayInAppUpdateEnabledForFlavor(appFlavor);
+
+  Stream<String> get onPlayUpdateEvents => _playUpdateEventsChannel
+      .receiveBroadcastStream()
+      .where((event) => event is String)
+      .cast<String>();
+
+  Future<PlayUpdateInfo> checkPlayStoreUpdate() async {
+    try {
+      final result = await _channel.invokeMapMethod<Object?, Object?>(
+        'checkPlayUpdate',
+      );
+      return PlayUpdateInfo.fromChannelMap(result);
+    } on MissingPluginException {
+      return const PlayUpdateInfo(status: PlayUpdateCheckStatus.disabled);
+    } on PlatformException catch (e) {
+      return PlayUpdateInfo(
+        status: PlayUpdateCheckStatus.error,
+        errorMessage: e.message,
+      );
+    }
+  }
+
+  Future<String> startPlayStoreUpdate({bool immediate = false}) async {
+    try {
+      return await _channel.invokeMethod<String>(
+            'startPlayUpdate',
+            <String, Object>{'immediate': immediate},
+          ) ??
+          'failed';
+    } on MissingPluginException {
+      return 'disabled';
+    } on PlatformException {
+      return 'failed';
+    }
+  }
+
+  Future<bool> completePlayStoreUpdate() async {
+    try {
+      return await _channel.invokeMethod<bool>('completePlayUpdate') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  Future<bool> openPlayStorePage() async {
+    try {
+      return await _channel.invokeMethod<bool>('openPlayStore') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
 
   static const String _lastSeenBuildKey = 'update_last_seen_build';
   static const String _pendingTagKey = 'update_pending_tag';
