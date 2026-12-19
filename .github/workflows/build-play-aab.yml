@@ -1,6 +1,9 @@
 name: Build Google Play App Bundle (.aab)
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       version_name:
@@ -115,7 +118,7 @@ jobs:
           retention-days: 30
 
       - name: Verify Play Service Account secret
-        if: ${{ inputs.upload_to_play != false }}
+        if: ${{ github.event_name == 'push' || inputs.upload_to_play != false }}
         env:
           PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
         run: |
@@ -125,12 +128,12 @@ jobs:
           fi
 
       - name: Upload AAB to Google Play Console
-        if: ${{ inputs.upload_to_play != false }}
+        if: ${{ github.event_name == 'push' || inputs.upload_to_play != false }}
         uses: r0adkll/upload-google-play@v1
         with:
           serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: com.ondapixel.pixelreader
           releaseFiles: build/app/outputs/bundle/playRelease/app-play-release.aab
-          track: ${{ inputs.track || 'internal' }}
+          tracks: ${{ inputs.track || 'internal' }}
           status: ${{ inputs.status || 'completed' }}
           releaseName: ${{ env.VERSION_NAME }} (${{ env.VERSION_CODE }})
