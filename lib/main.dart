@@ -46,6 +46,7 @@ Future<void> main() async {
     PixelReaderApp(
       settingsController: settingsController,
       libraryController: libraryController,
+      enableSplash: true,
     ),
   );
 }
