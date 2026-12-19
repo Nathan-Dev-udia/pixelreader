@@ -11,6 +11,29 @@ on:
         description: 'Version code inteiro (ex.: 1). Se vazio, usa <run_number>'
         required: false
         default: ''
+      track:
+        description: 'Faixa de destino no Google Play Console'
+        type: choice
+        required: false
+        default: 'internal'
+        options:
+          - internal
+          - alpha
+          - beta
+          - production
+      status:
+        description: 'Status da versão no Google Play Console'
+        type: choice
+        required: false
+        default: 'completed'
+        options:
+          - completed
+          - draft
+      upload_to_play:
+        description: 'Enviar o AAB automaticamente para o Google Play Console'
+        type: boolean
+        required: false
+        default: true
 
 jobs:
   build-play-aab:
@@ -78,6 +101,8 @@ jobs:
         run: |
           VERSION_NAME="${INPUT_VERSION_NAME:-1.0.$RUN_NUMBER}"
           VERSION_CODE="${INPUT_VERSION_CODE:-$RUN_NUMBER}"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           flutter build appbundle --release --flavor play \
             --build-name="$VERSION_NAME" \
             --build-number="$VERSION_CODE"
@@ -88,3 +113,24 @@ jobs:
           name: PixelReader-play-release-aab
           path: build/app/outputs/bundle/playRelease/app-play-release.aab
           retention-days: 30
+
+      - name: Verify Play Service Account secret
+        if: ${{ inputs.upload_to_play != false }}
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$PLAY_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::error::Missing required GitHub secret: PLAY_SERVICE_ACCOUNT_JSON"
+            exit 1
+          fi
+
+      - name: Upload AAB to Google Play Console
+        if: ${{ inputs.upload_to_play != false }}
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.ondapixel.pixelreader
+          releaseFiles: build/app/outputs/bundle/playRelease/app-play-release.aab
+          track: ${{ inputs.track || 'internal' }}
+          status: ${{ inputs.status || 'completed' }}
+          releaseName: ${{ env.VERSION_NAME }} (${{ env.VERSION_CODE }})
