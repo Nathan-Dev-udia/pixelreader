@@ -149,10 +149,20 @@ Desenvolvido por Onda Pixel.
 
 ---
 
-## 5. Como hospedar a Política de Privacidade grátis no GitHub Pages
+## 5. Central Legal e Política de Privacidade (GitHub Pages)
 
-1. No seu repositório no GitHub (ou em um repositório público `ondapixel.github.io`), crie um arquivo `docs/privacy-policy.md` (ou `privacy.html`) com o conteúdo da Seção 1 já com seu e-mail real.
-2. No GitHub, acesse **Settings → Pages**.
-3. Em **Source**, escolha **Deploy from a branch**, selecione a branch `main` e a pasta `/docs` (ou `/`).
-4. Após alguns segundos, o GitHub gera uma URL pública HTTPS (ex.: `https://nathan-dev-udia.github.io/pixelreader/privacy-policy`).
-5. Abra a URL no navegador para confirmar que carrega normalmente e cole esse link no campo **Política de Privacidade** do Play Console.
+As páginas públicas da **Onda Pixel** (Política de Privacidade e Exclusão de Conta/Dados) ficam hospedadas em um **repositório público separado**, permitindo manter o repositório do aplicativo privado se desejado e centralizar as políticas de todos os apps da marca em um único endereço.
+
+- **Repositório público:** https://github.com/Nathan-Dev-udia/ondapixel-legal
+- **Caminho local (Linux):** `/home/nathan/Projetos/html e css/ondapixel-legal`
+- **URLs publicadas no GitHub Pages:**
+  - **Central Onda Pixel:** `https://nathan-dev-udia.github.io/ondapixel-legal/`
+  - **Política de Privacidade (PixelReader):** `https://nathan-dev-udia.github.io/ondapixel-legal/pixelreader/privacy-policy.html`
+  - **Exclusão de Conta e Dados (PixelReader):** `https://nathan-dev-udia.github.io/ondapixel-legal/pixelreader/delete-account.html`
+- **Estrutura do repositório:**
+  - `index.html` — Hub da Onda Pixel com abas/filtros por categoria e cartões dos apps.
+  - `pixelreader/privacy-policy.html` — Política de Privacidade atualizada (incluindo Firebase Auth/Cloud Firestore).
+  - `pixelreader/delete-account.html` — Página de exclusão de conta e dados exigida pelo Google Play.
+  - `assets/styles.css`, `assets/app.js` — Estilos (tema escuro/claro), fundo animado e interatividade.
+  - `assets/onda-pixel-logo.png`, `assets/pixelreader-logo.png` — Identidade visual.
+- **Contato configurado:** `nathan.dev.udia@gmail.com`
